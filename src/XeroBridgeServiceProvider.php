@@ -47,7 +47,8 @@ class XeroBridgeServiceProvider extends PackageServiceProvider
             ->name('laravel-xero-bridge')
             ->hasConfigFile()
             // Namespace `xero-bridge::`, publish tag `xero-bridge-views`. The
-            // only view is the test console, which needs no publishing to work.
+            // views are the test console and the connect-error page; neither
+            // needs publishing to work.
             ->hasViews()
             // Each ships as a .php.stub and is published deliberately. A
             // consumer who upgrades and never runs vendor:publish gets no new

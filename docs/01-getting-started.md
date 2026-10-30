@@ -343,10 +343,10 @@ asserting the config file contains `env('XERO_CLIENT_ID')` and never `env('XERO_
 
 | Key | Default | What breaks if it is wrong |
 |---|---|---|
-| `XERO_CLIENT_ID` | none | Empty: `XeroConfigurationException` naming `XERO_CLIENT_ID` at `/xero/connect`. Wrong: Xero returns `unauthorized_client`, which the callback reports as "This application is not authorised by Xero." |
-| `XERO_CLIENT_SECRET` | none | Empty: `XeroConfigurationException` naming `XERO_CLIENT_SECRET` at `/xero/connect`, before anyone is sent to Xero. Wrong: the token request fails `invalid_client` — which looks nothing like an expired connection, so do not go hunting for one. |
-| `XERO_REDIRECT_URI` | callback route URL | Not an exact match for one registered on the app: Xero refuses before your callback ever runs. `127.0.0.1` or plain http: `XeroConfigurationException` at `/xero/connect`. |
-| `XERO_SCOPES` | the granular set above | Missing `offline_access`: `XeroConfigurationException` at `/xero/connect`, and `xero-bridge:status` exits 1. A scope you never requested: `XeroScopeException` at the call site — refreshing will not help, the user must reconnect. |
+| `XERO_CLIENT_ID` | none | Empty: `/xero/connect` shows the connect-error page naming `XERO_CLIENT_ID`. Wrong: Xero returns `unauthorized_client`, which the callback reports as "This application is not authorised by Xero." |
+| `XERO_CLIENT_SECRET` | none | Empty: `/xero/connect` shows the connect-error page naming `XERO_CLIENT_SECRET`, before anyone is sent to Xero. Wrong: the token request fails `invalid_client` — which looks nothing like an expired connection, so do not go hunting for one. |
+| `XERO_REDIRECT_URI` | callback route URL | Not an exact match for one registered on the app: Xero refuses before your callback ever runs. `127.0.0.1` or plain http: `/xero/connect` shows the connect-error page. |
+| `XERO_SCOPES` | the granular set above | Missing `offline_access`: `/xero/connect` shows the connect-error page, and `xero-bridge:status` exits 1. A scope you never requested: `XeroScopeException` at the call site — refreshing will not help, the user must reconnect. |
 | `XERO_DEFAULT_CONNECTION` | `default` | Changing it after connections exist orphans them: `XeroBridge::invoices()` then resolves a key nothing is stored under, and the first call needing a token throws `XeroConnectionNotFoundException`. |
 
 ### Routes
@@ -553,7 +553,14 @@ more detail.
 
 1. `XeroConnectController` resolves the key (absent means the default connection) and calls
    `XeroConfig::assertReadyToConnect()`, which validates the client ID, the client secret, the redirect
-   URI and `offline_access` **before** anyone leaves your application.
+   URI and `offline_access` **before** anyone leaves your application. If any of that is wrong — or
+   anything else stops the flow from starting — the visitor gets a clean error page, never a stack trace
+   or a bare 500: a `XeroConfigurationException` shows its message (it names the setting to fix, and
+   never holds a secret) under "What needs fixing"; any other failure shows a plain apology, is reported
+   to your exception handler, and its cause stays off the page. The controller returns the page itself
+   rather than throwing, so `APP_DEBUG=true` does not turn it into a debug screen. A client that asks
+   for JSON gets `{"message": ...}` with status 500. To give the page your application's look, publish
+   it with `--tag=xero-bridge-views` and edit `resources/views/vendor/xero-bridge/connect-error.blade.php`.
 2. A random state value is stored in the session against that key, and the user is redirected to
    `https://login.xero.com/identity/connect/authorize`. No call is made to Xero at this point —
    `tests/Feature/ConnectRouteTest.php` asserts `Http::assertNothingSent()`.

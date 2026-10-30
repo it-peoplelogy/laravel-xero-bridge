@@ -10,6 +10,34 @@ them for the *consumer*: "`Invoices::create()` now returns X instead of Y", not 
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-10-30
+
+A clean error page where `/xero/connect` used to break. The upgrade is `composer update
+peoplelogy/laravel-xero-bridge` alone.
+
+### Changed
+
+- **`/xero/connect` now shows a clean error page instead of an exception.** When the connection cannot be
+  started — `XERO_CLIENT_ID` or `XERO_CLIENT_SECRET` missing, a redirect URI Xero refuses (plain http, or
+  `127.0.0.1`), `offline_access` missing from `XERO_SCOPES`, or anything unexpected such as a session
+  store that cannot be written — the visitor used to get a 500: Laravel's debug screen with `APP_DEBUG`
+  on, and a generic "Something went wrong" with it off, which hid the one sentence that says what to fix.
+  The page now says "Xero could not be connected". For a configuration problem it shows the message
+  (it names the setting to fix and holds no secret) under "What needs fixing"; for anything else it shows
+  a plain apology and keeps the cause off the page, and the exception is reported to your handler. Either
+  way it says the existing connection has not been changed and offers **Try again** and **Back**.
+  It is returned by the controller rather than thrown, so `APP_DEBUG=true` cannot replace it with a stack
+  trace. A client that asks for JSON gets `{"message": ...}` with status 500. A configuration problem is
+  logged as a warning, not reported, since it is not an application bug.
+  - **Behaviour change:** `XeroConfigurationException` no longer propagates out of `/xero/connect`. A host
+    that rendered it with its own handler will now see this page instead; code that calls
+    `XeroConfig::assertReadyToConnect()` itself still gets the exception.
+  - The page is the new view `xero-bridge::connect-error`: standalone HTML and CSS, light and dark,
+    readable on a phone, no layout or asset needed. Publish it with `--tag=xero-bridge-views` and edit
+    `resources/views/vendor/xero-bridge/connect-error.blade.php` to match your application. Nothing else
+    to do: no config key, no migration, and the upgrade is `composer update
+    peoplelogy/laravel-xero-bridge` alone.
+
 ## [1.7.2] - 2026-10-12
 
 Documentation only. No code or behaviour change; the upgrade is `composer update
@@ -1320,7 +1348,8 @@ constraint changes, nothing to migrate.
 - Invoice updates refuse line items without `LineItemID`, which Xero would otherwise delete and
   recreate.
 
-[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.2...HEAD
+[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.3...HEAD
+[1.7.3]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.6.1...v1.7.0
