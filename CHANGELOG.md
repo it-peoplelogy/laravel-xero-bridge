@@ -10,6 +10,8 @@ them for the *consumer*: "`Invoices::create()` now returns X instead of Y", not 
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-21
+
 Buyer details for contacts, a TIN check for forms, and invoice attachments. Everything is new; nothing
 that exists changes behaviour, except that `xero-bridge:status` ends with one more table and one more
 `--json` key. The upgrade is `composer update peoplelogy/laravel-xero-bridge` alone, and every new setting
@@ -50,6 +52,9 @@ has a default, so none needs adding to `.env`.
   value is never repeated. The TIN checker's settings are not in status, which never mentions MyInvois:
   `TinCheckerSettings::fromConfig()->describe()` gives them in the same shape. See
   [`xero-bridge:status`](docs/05-commands-and-errors.md#xero-bridgestatus).
+- **The README covers all of it**: a buyer from a form under Contacts, `check()` under MyInvois, the
+  attachment calls under Invoices, every new setting with its default in `.env.example`, and the new
+  classes in the public API under Versioning.
 
 ### Fixed
 
@@ -1395,7 +1400,8 @@ constraint changes, nothing to migrate.
 - Invoice updates refuse line items without `LineItemID`, which Xero would otherwise delete and
   recreate.
 
-[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.3...HEAD
+[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.3...v1.8.0
 [1.7.3]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.0...v1.7.1

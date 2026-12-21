@@ -605,6 +605,22 @@ XERO_CONSOLE_MIDDLEWARE="web,auth"
 # Demo Company is always writable; anything else is somebody's real ledger.
 XERO_CONSOLE_WRITABLE_ORGANISATIONS=
 
+# --- Buyer contacts: createForBuyer() and friends ----------------------------
+# Every line here is the default, so all of them can be left out. A blank or
+# mistyped value also takes the default; xero-bridge:status warns about it.
+# When Xero already holds the name: email ("Name (email)" then "Name (2)"),
+# number ("Name (2)"...) or off (Xero's own error).
+XERO_CONTACT_NAME_CLASH=email
+# The highest number tried, 2 to 50. Each try is one call to Xero.
+XERO_CONTACT_NAME_CLASH_MAX=9
+# An individual's NRIC/passport/army number: company_number (into Business
+# registration number, type in front) or none (not written to Xero).
+XERO_CONTACT_PERSONAL_ID=company_number
+# Xero has no SST field. Name a contact property to put it in, or none.
+XERO_CONTACT_SST_FIELD=none
+# POBOX (the postal address, which Xero prints on invoices) or STREET.
+XERO_CONTACT_ADDRESS_TYPE=POBOX
+
 # --- MyInvois TIN validation (Malaysia) -------------------------------------
 # Verifies a buyer's TIN against LHDN before you write it onto a Xero contact.
 #
@@ -630,6 +646,14 @@ MYINVOIS_AUDIT=false
 # A BRN check keeps the full TIN and BRN; an NRIC, passport or army check keeps
 # neither, not even the last four characters.
 MYINVOIS_HISTORY=false
+# MyInvois::check() only. These are the defaults, so they can be left out.
+# Refuse what cannot be a TIN or identifier before asking LHDN.
+MYINVOIS_CHECK_FORMAT=true
+# Ask LHDN about its general TINs too, instead of accepting them when the
+# identifier fits.
+MYINVOIS_CHECK_GENERAL_TINS=false
+# Days a "yes" is reused instead of asking again; needs MYINVOIS_AUDIT=true.
+MYINVOIS_REUSE_VERDICT_DAYS=0
 
 # --- API call capture -------------------------------------------------------
 # Records every Xero and LHDN request and response into xero_api_calls, for
@@ -839,6 +863,21 @@ is **not** an exception — it is the answer you asked for.
 **A match proves the pair exists in HASiL's records and nothing more.** The endpoint returns no name
 and no address, so it is not identity verification.
 
+**For a form, use `check()`** (since 1.8.0). It asks the same question and never throws. It refuses what
+can never be a TIN or identifier without spending one of LHDN's 60 requests a minute, knows LHDN's
+general TINs, and tells "LHDN said no" apart from "LHDN could not be asked":
+
+```php
+$check = MyInvois::check($tin, 'NRIC', $ic);
+
+$check->status;       // valid, general, invalid or unavailable
+$check->reason;       // a stable code to word for the buyer, e.g. tin_format, not_matched, rate_limited
+$check->accepted();   // valid, or a general TIN with an identifier it takes
+$check->retryable();  // LHDN down or rate-limited: accept the form and check again later
+```
+
+See [`check()`](docs/08-myinvois-tin-validation.md#check-the-answer-for-a-form).
+
 ### Turning it on
 
 ```bash
@@ -1008,6 +1047,37 @@ XeroBridge::contacts()->firstOrCreate(['EmailAddress' => 'finance@acme.test'], [
 deliberately avoids `POST`'s implicit upsert: Xero warns that contact names are no longer guaranteed
 unique, and with `POST` the loser of a race silently overwrites the winner's record.
 
+**A buyer from a form** (since 1.8.0): `BuyerDetails` puts the TIN, registration or ID number, SST
+number, phone and address in the fields an e-invoicing app reads, the same way in every application.
+
+```php
+use Peoplelogy\XeroBridge\Contacts\BuyerAddress;
+use Peoplelogy\XeroBridge\Contacts\BuyerDetails;
+use Peoplelogy\XeroBridge\MyInvois\IdType;
+
+$buyer = new BuyerDetails(
+    name: 'Contoh Sdn. Bhd.',
+    email: 'accounts@contoh.example',
+    phone: '+60312345678',
+    tin: 'C12345678090',
+    idType: IdType::BRN,               // or 'NRIC', 'PASSPORT', 'ARMY'
+    idValue: '202001012345',
+    address: BuyerAddress::text("12 Jalan Contoh\n47301 Petaling Jaya\nSelangor"),
+);
+
+$contact = XeroBridge::contacts()->findOrCreateForBuyer($buyer);   // by email only, never by name
+XeroBridge::contacts()->createForBuyer($buyer);                    // always a new contact
+XeroBridge::contacts()->updateForBuyer($contactId, $buyer);        // never changes the name
+XeroBridge::contacts()->updateForBuyer($contactId, $buyer, onlyBlanks: true);
+```
+
+TIN → `TaxNumber`; BRN → `CompanyNumber`; an NRIC, passport or army number → `CompanyNumber` with its type
+in front (`NRIC900101145678`); the address → the postal address, line by line as typed, never split or
+guessed (`BuyerAddress::fields(...)` takes separate form fields). When Xero refuses a name another
+contact already holds — maybe a different person — `createForBuyer()` tries `Name (email)`, then
+`Name (2)`, `Name (3)`…, rather than using that other contact. Every setting behind this has a default;
+see [Buyer details](docs/03-contacts-payments-settings.md#buyer-details-createforbuyer-updateforbuyer-findorcreateforbuyer).
+
 ### Invoices
 
 ```php
@@ -1047,6 +1117,8 @@ $invoices->void($id);                // AUTHORISED only, and only with no paymen
 $invoices->delete($id);              // DRAFT or SUBMITTED
 $invoices->email($id);               // asks Xero to send it
 $invoices->pdf($id);                 // raw PDF bytes
+$invoices->attachments($id);         // the files attached to it (since 1.8.0)
+$invoices->attachment($id, 'e-invoice.pdf');   // one, by file name or AttachmentID, with its bytes
 $invoices->onlineUrl($id);
 ```
 
@@ -1324,7 +1396,10 @@ Beyond those, the classes and members these docs tell you to use directly are pu
   `Models\XeroWebhookEvent`, and `MyInvois\Models\MyInvoisValidation` with `isStale()`;
 - `Contracts\ConnectionRepository`, for storing connections your own way;
 - the MyInvois module's `MyInvois\Facades\MyInvois`, `MyInvoisClient`, `IdType` and `MyInvoisException`,
-  and `MyInvois\MyInvoisAudit` — `forgetOwner()`, `forgetSubject()` and `CURRENT_RULES_VERSION`.
+  and `MyInvois\MyInvoisAudit` — `forgetOwner()`, `forgetSubject()` and `CURRENT_RULES_VERSION`;
+- since 1.8.0, `Contacts\BuyerDetails`, `Contacts\BuyerAddress` and `Contacts\ContactSettings`, and
+  `MyInvois\TinCheck` with its status and reason constants, `MyInvois\TinChecker` and
+  `MyInvois\TinCheckerSettings`.
 
 Adding a Laravel major is a minor release; dropping one is a major.
 
