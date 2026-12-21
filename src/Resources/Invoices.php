@@ -393,6 +393,76 @@ class Invoices extends Resource
         return $response->body();
     }
 
+    /**
+     * The files attached to an invoice: by Finance, or by an e-invoicing app
+     * that puts the validated e-invoice back on the Xero invoice.
+     *
+     * Each entry is as Xero lists it: AttachmentID, FileName, MimeType,
+     * ContentLength and Url. Needs the accounting.attachments (or
+     * accounting.attachments.read) scope; without it Xero answers 401 and an
+     * XeroScopeException says to reconnect.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function attachments(string $invoiceId): array
+    {
+        $this->assertUsableIdentifier($invoiceId);
+
+        $body = $this->client->get($this->endpoint().'/'.$this->pathSegment($invoiceId).'/Attachments');
+
+        return array_values(array_filter(
+            is_array($body['Attachments'] ?? null) ? $body['Attachments'] : [],
+            'is_array',
+        ));
+    }
+
+    /**
+     * One attachment's content, found by its file name (any case) or its
+     * AttachmentID.
+     *
+     * Two calls: the list, for the id and the file's own type, then the file.
+     * Xero sends the content only when asked for it by that type.
+     *
+     * @return array{attachment_id: string, file_name: string, mime_type: string, content: string}
+     */
+    public function attachment(string $invoiceId, string $fileNameOrId): array
+    {
+        $found = null;
+
+        foreach ($this->attachments($invoiceId) as $attachment) {
+            if (strcasecmp((string) ($attachment['FileName'] ?? ''), $fileNameOrId) === 0
+                || (string) ($attachment['AttachmentID'] ?? '') === $fileNameOrId) {
+                $found = $attachment;
+
+                break;
+            }
+        }
+
+        $id = (string) ($found['AttachmentID'] ?? '');
+
+        if ($id === '') {
+            throw new XeroBridgeException("Invoice [{$invoiceId}] has no attachment [{$fileNameOrId}].");
+        }
+
+        $mime = trim((string) ($found['MimeType'] ?? '')) ?: 'application/octet-stream';
+
+        $response = $this->client->send(
+            'GET',
+            $this->endpoint().'/'.$this->pathSegment($invoiceId).'/Attachments/'.$this->pathSegment($id),
+            [],
+            [],
+            [],
+            $mime,
+        );
+
+        return [
+            'attachment_id' => $id,
+            'file_name' => (string) ($found['FileName'] ?? ''),
+            'mime_type' => $mime,
+            'content' => $response->body(),
+        ];
+    }
+
     /** The public "view online" link for the invoice. */
     public function onlineUrl(string $idOrNumber): string
     {

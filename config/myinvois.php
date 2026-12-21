@@ -231,6 +231,47 @@ return [
         'retain_days' => (int) env('MYINVOIS_HISTORY_RETAIN_DAYS', 400),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | MyInvois::check() -- the TIN check for forms
+    |--------------------------------------------------------------------------
+    |
+    | check() answers what validate() answers, but never throws and says why:
+    | valid, invalid (with a reason such as tin_format or not_matched), one of
+    | LHDN's general TINs, or unavailable (LHDN could not be asked). See
+    | docs/08-myinvois-tin-validation.md.
+    |
+    | Read RAW, on purpose: a missing key, a blank value and a value that is
+    | not understood all take the default shown, and none of them throws.
+    |
+    */
+
+    'tin_checker' => [
+        /*
+        | Refuse, without asking LHDN, what cannot be a TIN or an identifier:
+        | a TIN that is not one or two letters then 8 to 11 digits, an NRIC
+        | that is not 12 digits starting with a real date, an old-format SSM
+        | number. Saves one of LHDN's 60 requests a minute and tells the buyer
+        | what to fix. Default: true.
+        */
+        'check_format' => env('MYINVOIS_CHECK_FORMAT'),
+
+        /*
+        | LHDN's general TINs (EI00000000010, ...020, ...040) are accepted
+        | without asking LHDN when the identifier fits them, because LHDN does
+        | not document whether its validate endpoint answers for them. True
+        | asks LHDN about them like any other TIN. Default: false.
+        */
+        'check_general_tins' => env('MYINVOIS_CHECK_GENERAL_TINS'),
+
+        /*
+        | Days a "yes" from LHDN is reused for the same TIN and identifier
+        | instead of asking again. Needs the verdict record (MYINVOIS_AUDIT).
+        | 0 always asks. Default: 0. At most 3650.
+        */
+        'reuse_verdict_days' => env('MYINVOIS_REUSE_VERDICT_DAYS'),
+    ],
+
     'database' => [
         'connection' => env('MYINVOIS_DB_CONNECTION'),   // null => default connection
     ],

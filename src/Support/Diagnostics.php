@@ -13,6 +13,7 @@ use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Peoplelogy\XeroBridge\Contacts\ContactSettings;
 use Peoplelogy\XeroBridge\Contracts\ConnectionRepository;
 use Peoplelogy\XeroBridge\Exceptions\XeroConfigurationException;
 use Peoplelogy\XeroBridge\Models\XeroConnection;
@@ -479,7 +480,39 @@ final class Diagnostics
             }
         }
 
+        // A value the package could not read never breaks a call -- the
+        // default is used -- so this is the only place a typo surfaces.
+        array_push($warnings, ...$this->settingWarnings());
+
         return $warnings;
+    }
+
+    /**
+     * The Xero-side settings that fall back to a default rather than fail --
+     * how buyer details become a contact -- each with its env key, the value
+     * in use, the default, and whether the host's own value was understood.
+     * Keyed by block, so a later block is appended beside `contacts`.
+     *
+     * The TIN checker's settings are not here, for the reason TABLES leaves
+     * MyInvois's table out: this reports on Xero, and a module most installs
+     * never enable must never appear in, or turn red, a Xero health check.
+     * TinCheckerSettings::describe() gives them in the same shape.
+     *
+     * @return array{contacts: array<string, array<string, mixed>>}
+     */
+    public function settings(): array
+    {
+        return [
+            'contacts' => ContactSettings::fromConfig()->describe(),
+        ];
+    }
+
+    /** @return list<string> */
+    private function settingWarnings(): array
+    {
+        $rows = array_values(ContactSettings::fromConfig()->describe());
+
+        return array_values(array_filter(array_map(Setting::warning(...), $rows)));
     }
 
     /**
@@ -611,6 +644,7 @@ final class Diagnostics
             'table_problems' => $problems,
             'write_ledger' => $ledger,
             'notes' => $this->notes(),
+            'settings' => $this->settings(),
         ];
     }
 

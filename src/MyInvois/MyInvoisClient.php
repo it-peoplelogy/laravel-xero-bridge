@@ -13,6 +13,7 @@ use Illuminate\Http\Client\Response;
 use Peoplelogy\XeroBridge\Capture\ApiCallRecorder;
 use Peoplelogy\XeroBridge\MyInvois\Models\MyInvoisValidationHistory;
 use Peoplelogy\XeroBridge\Support\Clock;
+use Psr\Log\LoggerInterface;
 use Throwable;
 
 /**
@@ -90,6 +91,10 @@ final class MyInvoisClient
      * @throws MyInvoisException on a malformed request, a credential or
      *                           entitlement problem, a rate limit, or an LHDN
      *                           outage -- never for a negative answer.
+     * @throws ConnectionException when LHDN cannot be reached at all (a
+     *                             timeout, DNS, TLS): Laravel's own, not
+     *                             wrapped, so catching MyInvoisException
+     *                             alone lets it escape.
      */
     public function validate(string $tin, IdType|string $idType, string $idValue): bool
     {
@@ -175,6 +180,33 @@ final class MyInvoisClient
 
             throw $e;
         }
+    }
+
+    /**
+     * The same question as validate(), answered for a form: never throws,
+     * checks what it can without LHDN first, knows LHDN's general TINs, and
+     * says why when the answer is no or LHDN could not be asked.
+     *
+     *     $check = MyInvois::check($tin, IdType::NRIC, $ic);
+     *
+     *     if ($check->accepted()) { ... }            // valid, or a general TIN that fits
+     *     elseif ($check->retryable()) { ... }       // LHDN down or rate-limited: try later
+     *     else { $reason = $check->reason; }         // tell the buyer what to fix
+     *
+     * See TinChecker for the rules and TinCheck for the answer.
+     */
+    public function check(string $tin, IdType|string $idType, string $idValue): TinCheck
+    {
+        return $this->tinChecker()->check($tin, $idType, $idValue);
+    }
+
+    /**
+     * The checker over this client, carrying whatever for() attached. Exposed
+     * for withoutShortcuts(), which a diagnostic command wants.
+     */
+    public function tinChecker(): TinChecker
+    {
+        return new TinChecker($this, $this->config, $this->audit, app(LoggerInterface::class));
     }
 
     /**

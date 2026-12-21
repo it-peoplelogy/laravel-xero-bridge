@@ -975,6 +975,75 @@ Sent as `GET /api.xro/2.0/Invoices/{id}` with `Accept: application/pdf`.
 
 ---
 
+### attachments()
+
+*Since 1.8.0.* The files attached to an invoice: by your Finance team, or by an e-invoicing app that puts
+the validated e-invoice back on the Xero invoice.
+
+```php
+public function attachments(string $invoiceId): array
+```
+
+**Request**
+
+```php
+$files = XeroBridge::invoices()->attachments('22222222-2222-2222-2222-222222222222');
+```
+
+Sent as `GET /api.xro/2.0/Invoices/{InvoiceID}/Attachments`.
+
+**Response** — a list, each entry as Xero gives it:
+
+```php
+[
+    ['AttachmentID' => '…', 'FileName' => 'E-Invoice INV-0001.pdf', 'MimeType' => 'application/pdf',
+     'ContentLength' => 48213, 'Url' => 'https://api.xero.com/api.xro/2.0/Invoices/…/Attachments/…'],
+]
+```
+
+An invoice with none answers `[]`.
+
+**Notes / gotchas**
+
+- Needs the `accounting.attachments` scope (in the default `XERO_SCOPES`) or
+  `accounting.attachments.read`. A connection made without it answers 401, which the package throws as
+  `XeroScopeException`: reconnect with the scope added.
+- Pass the `InvoiceID`.
+
+---
+
+### attachment()
+
+One attachment's content, found by its file name (any case) or its `AttachmentID`.
+
+```php
+public function attachment(string $invoiceId, string $fileNameOrId): array
+```
+
+**Request**
+
+```php
+$file = XeroBridge::invoices()->attachment($invoiceId, 'E-Invoice INV-0001.pdf');
+
+Storage::disk('local')->put("einvoices/{$file['file_name']}", $file['content']);
+```
+
+**Response**
+
+```php
+['attachment_id' => '…', 'file_name' => 'E-Invoice INV-0001.pdf', 'mime_type' => 'application/pdf',
+ 'content' => '%PDF-1.7 …']
+```
+
+**Notes / gotchas**
+
+- Two calls: the list, for the id and the file's own type, then `GET …/Attachments/{AttachmentID}` with
+  `Accept` set to that type. Xero sends the content only when asked for it by its type.
+- No such file: `XeroBridgeException` naming it.
+- Do not log or dump `content`; it is usually binary.
+
+---
+
 ### onlineUrl()
 
 The public "view online" link for an invoice.

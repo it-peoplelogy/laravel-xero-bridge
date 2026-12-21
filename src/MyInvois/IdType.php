@@ -59,6 +59,35 @@ enum IdType: string
         };
     }
 
+    /**
+     * Whether the number identifies a person rather than a business, so is
+     * personal data: kept out of logs and shown masked.
+     */
+    public function isPersonal(): bool
+    {
+        return $this !== self::BRN;
+    }
+
+    /**
+     * The identifier as LHDN wants it: capitals, no spaces, and no hyphens --
+     * except in a BRN that is not a new 12-digit SSM number, where a hyphen is
+     * part of an old SSM number or another registry's (PPM-001-10-14032013).
+     *
+     * An NRIC typed as on the card (770625-01-5324) becomes 770625015324,
+     * which is how LHDN's own example writes it.
+     */
+    public function normalise(string $value): string
+    {
+        $value = strtoupper((string) preg_replace('/[\s\x{00A0}]+/u', '', $value));
+        $unhyphenated = str_replace('-', '', $value);
+
+        if ($this === self::BRN && preg_match('/^\d{12}$/', $unhyphenated) !== 1) {
+            return $value;
+        }
+
+        return $unhyphenated;
+    }
+
     /** @return list<string> */
     public static function values(): array
     {

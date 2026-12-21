@@ -648,6 +648,68 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Contacts made from buyer details
+    |--------------------------------------------------------------------------
+    |
+    | Used only by contacts()->createForBuyer(), updateForBuyer() and
+    | findOrCreateForBuyer(). create(), update() and firstOrCreate() are
+    | unchanged and read none of this. See docs/03-contacts-payments-settings.md.
+    |
+    | Read RAW, on purpose: a missing key, a blank value and a value that is
+    | not understood all take the default shown, and none of them throws.
+    | `php artisan xero-bridge:status` lists which are on their default.
+    |
+    */
+
+    'contacts' => [
+        /*
+        | Xero refuses a second contact with a name it already holds. When
+        | createForBuyer() meets that:
+        |
+        |   email   "Name (buyer@example.com)", then "Name (2)", "Name (3)"...
+        |   number  "Name (2)", "Name (3)"...
+        |   off     Xero's error, unchanged
+        |
+        | The suffix prints on that buyer's invoices. Default: email.
+        */
+        'name_clash' => env('XERO_CONTACT_NAME_CLASH'),
+
+        /*
+        | The highest number tried. Each try is one call to Xero.
+        | Default: 9. Between 2 and 50.
+        */
+        'name_clash_max' => env('XERO_CONTACT_NAME_CLASH_MAX'),
+
+        /*
+        | Where an individual's NRIC, passport or army number goes:
+        |
+        |   company_number  "Business registration number", with its type in
+        |                   front (NRIC900101145678) so it cannot be mistaken
+        |                   for a company's 12-digit BRN
+        |   none            not written to Xero
+        |
+        | A company's BRN always goes to Business registration number.
+        | Default: company_number.
+        */
+        'personal_id' => env('XERO_CONTACT_PERSONAL_ID'),
+
+        /*
+        | Xero has no field for an SST registration number. Name a top-level
+        | contact property to put it in, or leave blank for none. A property the
+        | buyer's other details already use (Name, TaxNumber, CompanyNumber...)
+        | is refused. Default: none.
+        */
+        'sst_field' => env('XERO_CONTACT_SST_FIELD'),
+
+        /*
+        | POBOX (postal) or STREET. Xero prints the postal address on an
+        | invoice. Default: POBOX.
+        */
+        'address_type' => env('XERO_CONTACT_ADDRESS_TYPE'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Per-connection invoice defaults
     |--------------------------------------------------------------------------
     |

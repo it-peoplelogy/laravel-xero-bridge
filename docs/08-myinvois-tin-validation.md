@@ -107,6 +107,97 @@ is enforced.
 
 ---
 
+## `check()`: the answer for a form
+
+*Since 1.8.0.* `validate()` answers one question with a boolean and throws when it cannot. A form needs
+more: whether the buyer typed something that can never be a TIN (tell them now, without spending one of
+LHDN's 60 requests a minute), whether they used one of LHDN's general TINs, and whether LHDN simply could
+not be asked, which is not the buyer's fault. `check()` asks the same question and **never throws**:
+
+```php
+use Peoplelogy\XeroBridge\MyInvois\Facades\MyInvois;
+use Peoplelogy\XeroBridge\MyInvois\TinCheck;
+
+$check = MyInvois::check($tin, 'NRIC', $ic);     // or MyInvois::for($customer)->check(...)
+
+if ($check->accepted()) {
+    // valid, or a general TIN with an identifier it takes. Store $check->tin and
+    // $check->idValue: what LHDN saw, not what was typed.
+} elseif ($check->retryable()) {
+    // LHDN down or rate-limited: accept the form and check again later.
+} else {
+    // tell the buyer what to fix, by $check->reason
+}
+```
+
+| `status` | Meaning | `reason` |
+|---|---|---|
+| `valid` | LHDN confirmed the pair | none |
+| `general` | One of LHDN's general TINs, with an identifier it takes | `individual_nric_only`, `foreign_buyer`, `government` |
+| `invalid` | LHDN said no, or the input cannot be a TIN or identifier | below |
+| `unavailable` | LHDN could not be asked | `disabled`, `not_configured`, `credentials_rejected`, `rate_limited`, `unreachable`, `lhdn_error` |
+
+`reason` codes are stable and never renamed, so word them in any language. `message` is English for logs
+and admin notes. Neither, nor `toArray()`, ever contains the TIN or the identifier.
+
+**Refused without asking LHDN** (`invalid`):
+
+| `reason` | Meaning |
+|---|---|
+| `tin_format` | Not one or two letters then 8 to 11 digits: usually an IC or registration number in the TIN box |
+| `id_format` | Blank, or not shaped like its type: an NRIC is 12 digits starting with a real date; a BRN 12 digits (year, entity type 01–06, six digits) or another registry's number; a passport 5–20 and an army number 3–20 letters and digits |
+| `brn_old_format` | An SSM number in the format used before October 2019; LHDN pairs the new 12-digit one |
+| `id_mismatch` | A company's TIN (`C…`) with an NRIC, passport or army number |
+| `general_tin_mismatch` | A general TIN with an identifier type it does not take |
+| `general_tin_not_buyer` | `EI…` but not a buyer's general TIN (`EI00000000030` is the foreign supplier's) |
+| `not_matched` | LHDN said no. Its answer does not say whether the TIN or the identifier is wrong |
+
+The format checks are loose on purpose: the TIN shape covers every published prefix without listing them,
+so a prefix LHDN adds later still passes. `MYINVOIS_CHECK_FORMAT=false` turns them off and sends every
+pair to LHDN.
+
+**General TINs.** Accepted without asking LHDN, because LHDN does not document whether its validate
+endpoint answers for them, unless `MYINVOIS_CHECK_GENERAL_TINS=true`:
+
+| General TIN | For | Identifier |
+|---|---|---|
+| `EI00000000010` | A Malaysian individual | NRIC, or army number |
+| `EI00000000020` | A foreign buyer | Passport; a MyPR or MyKAS card as `NRIC`; for a foreign company, `NA` as its `BRN` |
+| `EI00000000040` | A government body | Any |
+
+**A confirmed TIN is not asked again**, when `MYINVOIS_AUDIT` is on and `MYINVOIS_REUSE_VERDICT_DAYS` is
+above 0: a "yes" for the same pair, under the rules LHDN applies today, on this environment, within that
+many days, is answered from the verdict record. Only a "yes": a "no" is usually a typo about to be
+corrected. `MyInvois::tinChecker()->withoutShortcuts()->check(...)` always asks LHDN, for a diagnostic
+command.
+
+| Key | Default | Notes |
+|---|---|---|
+| `MYINVOIS_CHECK_FORMAT` | `true` | Refuse what cannot be a TIN or identifier before asking LHDN |
+| `MYINVOIS_CHECK_GENERAL_TINS` | `false` | Ask LHDN about general TINs too |
+| `MYINVOIS_REUSE_VERDICT_DAYS` | `0` | Reuse a "yes" for this many days; needs `MYINVOIS_AUDIT`. At most 3650 |
+
+A missing key, a blank value and a value not understood all take the default; none of them throws.
+
+`xero-bridge:status` does not list these: it reports on Xero and never mentions MyInvois, so a module
+most installs leave off can never turn a Xero health check red. To show them on a screen of your own:
+
+```php
+use Peoplelogy\XeroBridge\MyInvois\TinCheckerSettings;
+
+$settings = TinCheckerSettings::fromConfig();
+
+$settings->describe();
+// ['check_format' => ['env' => 'MYINVOIS_CHECK_FORMAT', 'value' => true, 'default' => true,
+//   'state' => 'default', 'accepts' => 'true or false'], ...]
+// state: 'default' (nothing set), 'set' (yours is in use), 'not_understood' (the default is in use)
+
+$settings->inert(auditEnabled: (bool) config('myinvois.audit.enabled'));
+// ['MYINVOIS_REUSE_VERDICT_DAYS=30 has no effect while MYINVOIS_AUDIT is off: ...'] or []
+```
+
+---
+
 ## What a match does and does not prove
 
 `true` means the TIN and the identifier exist, paired, in HASiL's records.
@@ -318,6 +409,9 @@ exists. A consumer outside Malaysia sees the console exactly as it was.
 | `MYINVOIS_HISTORY_TABLE` | `myinvois_validation_history` | A bare name, as above |
 | `MYINVOIS_HISTORY_RETAIN_DAYS` | `400` | Days a check is kept; `xero-bridge:prune` enforces it |
 | `MYINVOIS_DB_CONNECTION` | default connection | The database connection the verdict and history tables live on |
+| `MYINVOIS_CHECK_FORMAT` | `true` | `check()` only: refuse what cannot be a TIN or identifier before asking LHDN — see [`check()`](#check-the-answer-for-a-form) |
+| `MYINVOIS_CHECK_GENERAL_TINS` | `false` | `check()` only: ask LHDN about its general TINs too |
+| `MYINVOIS_REUSE_VERDICT_DAYS` | `0` | `check()` only: reuse a "yes" for this many days; needs `MYINVOIS_AUDIT`. At most 3650 |
 
 > **Upgrading.** There is nothing to re-publish. On every boot that is not running from a cached config,
 > the package adds any setting your published `config/myinvois.php` lacks, at any depth, with the
