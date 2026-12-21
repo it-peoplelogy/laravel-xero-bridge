@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Peoplelogy\XeroBridge\Resources;
 
 use InvalidArgumentException;
+use Peoplelogy\XeroBridge\Contacts\BuyerDetails;
+use Peoplelogy\XeroBridge\Contacts\ContactSettings;
 use Peoplelogy\XeroBridge\Exceptions\XeroBridgeException;
 use Peoplelogy\XeroBridge\Exceptions\XeroValidationException;
 use Throwable;
@@ -169,6 +171,213 @@ class Contacts extends Resource
 
             throw $e;
         }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Buyer details
+    |--------------------------------------------------------------------------
+    |
+    | The same contacts, made from a BuyerDetails so the TIN, registration or
+    | ID number, SST number, phone and address land in the fields an
+    | e-invoicing app reads -- the same fields in every application. Settings:
+    | the `contacts` block of config/xero-bridge.php.
+    */
+
+    /**
+     * Create a contact for this buyer, under their own name if Xero will take
+     * it.
+     *
+     * Xero refuses a second contact with a name it already holds. That other
+     * contact may be a different person with the same name, so it is never
+     * used in this buyer's place. Instead, as XERO_CONTACT_NAME_CLASH says:
+     * "Name (email)", then "Name (2)", "Name (3)"... up to
+     * XERO_CONTACT_NAME_CLASH_MAX. Each try is one call to Xero, and a
+     * refusal for anything other than the name is thrown at once.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws XeroValidationException when Xero refuses for another reason, or
+     *                                 every name tried is taken
+     */
+    public function createForBuyer(BuyerDetails $buyer, ?ContactSettings $settings = null): array
+    {
+        $settings ??= ContactSettings::fromConfig();
+        $fields = $buyer->toContact($settings);
+        $refused = null;
+
+        foreach (self::namesFor($buyer, $settings) as $name) {
+            try {
+                return $this->create(['Name' => $name] + $fields);
+            } catch (XeroValidationException $e) {
+                if (! self::isNameClash($e)) {
+                    throw $e;
+                }
+
+                $refused = $e;
+            }
+        }
+
+        // Every candidate was taken. namesFor() always yields at least one
+        // name, so a refusal is in hand.
+        throw $refused ?? new XeroBridgeException('No contact name could be tried.');
+    }
+
+    /**
+     * Put this buyer's details on a contact that already exists.
+     *
+     * The name is never changed: it may be a suffixed one, or one Finance
+     * corrected by hand. Only what the buyer details hold is sent, so nothing
+     * the caller did not mention is blanked.
+     *
+     * With $onlyBlanks, the contact is read first and only the fields it has
+     * empty are written -- for a booking form whose details are not a better
+     * source than Finance's own corrections. Nothing to write means no write.
+     *
+     * @return array<string, mixed> the contact as Xero returned it
+     */
+    public function updateForBuyer(
+        string $contactId,
+        BuyerDetails $buyer,
+        bool $onlyBlanks = false,
+        ?ContactSettings $settings = null,
+    ): array {
+        $fields = $buyer->toContact($settings ?? ContactSettings::fromConfig());
+
+        if ($onlyBlanks) {
+            $existing = $this->find($contactId) ?? throw new XeroBridgeException(
+                "Xero has no contact [{$contactId}] to update."
+            );
+
+            $fields = self::blanksIn($existing, $fields);
+
+            if ($fields === []) {
+                return $existing;
+            }
+        }
+
+        if ($fields === []) {
+            return $this->find($contactId) ?? [];
+        }
+
+        return $this->update($contactId, $fields);
+    }
+
+    /**
+     * The contact with this buyer's email, or a new one for them.
+     *
+     * Found by EMAIL ONLY, never by name: the contact holding a name may be a
+     * different person with the same one, and invoicing them would send this
+     * buyer's invoice to a stranger. A buyer with no email is always given a
+     * new contact. A found contact is returned as it is; pass it to
+     * updateForBuyer() to refresh its details.
+     *
+     * @return array<string, mixed>
+     */
+    public function findOrCreateForBuyer(BuyerDetails $buyer, ?ContactSettings $settings = null): array
+    {
+        $email = trim((string) $buyer->email);
+
+        if ($email !== '' && ($found = $this->findByEmail($email)) !== null) {
+            return $found;
+        }
+
+        return $this->createForBuyer($buyer, $settings);
+    }
+
+    /**
+     * The names to try, in order: the buyer's own, then what the clash
+     * setting allows. A suffix is fitted inside Xero's 255 characters by
+     * shortening the name, never the suffix.
+     *
+     * @return list<string>
+     */
+    public static function namesFor(BuyerDetails $buyer, ContactSettings $settings): array
+    {
+        $names = [$buyer->name];
+        $mode = $settings->nameClash();
+
+        if ($mode === ContactSettings::CLASH_OFF) {
+            return $names;
+        }
+
+        $email = trim((string) $buyer->email);
+
+        if ($mode === ContactSettings::CLASH_EMAIL && $email !== '' && ! str_contains($email, '<') && ! str_contains($email, '>')) {
+            $names[] = self::withSuffix($buyer->name, " ({$email})");
+        }
+
+        for ($n = 2; $n <= $settings->nameClashMax(); $n++) {
+            $names[] = self::withSuffix($buyer->name, " ({$n})");
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Whether Xero refused the NAME, as opposed to anything else about the
+     * contact. Its wording: "The contact name X is already assigned to another
+     * contact. The contact name must be unique across all active contacts."
+     */
+    public static function isNameClash(XeroValidationException $e): bool
+    {
+        foreach ([...$e->validationErrors(), $e->getMessage()] as $message) {
+            $message = strtolower((string) $message);
+
+            if (str_contains($message, 'contact name')
+                && (str_contains($message, 'already assigned') || str_contains($message, 'must be unique'))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function withSuffix(string $name, string $suffix): string
+    {
+        $room = 255 - mb_strlen($suffix);
+
+        // rtrim: a cut can end on a space, and Xero refuses a doubled one.
+        return rtrim(mb_substr($name, 0, $room)).$suffix;
+    }
+
+    /**
+     * The fields the contact has empty. Phones and Addresses are compared on
+     * the entry of the same type, so a DEFAULT phone is not taken as filled
+     * because a MOBILE one is.
+     *
+     * @param  array<string, mixed>  $existing  the contact as Xero returned it
+     * @param  array<string, mixed>  $fields
+     * @return array<string, mixed>
+     */
+    private static function blanksIn(array $existing, array $fields): array
+    {
+        $gaps = [];
+
+        foreach ($fields as $field => $value) {
+            $have = match ($field) {
+                'Phones' => self::firstOfType($existing['Phones'] ?? [], 'PhoneType', (string) ($value[0]['PhoneType'] ?? ''), 'PhoneNumber'),
+                'Addresses' => self::firstOfType($existing['Addresses'] ?? [], 'AddressType', (string) ($value[0]['AddressType'] ?? ''), 'AddressLine1'),
+                default => is_scalar($existing[$field] ?? null) ? trim((string) $existing[$field]) : '',
+            };
+
+            if ($have === '') {
+                $gaps[$field] = $value;
+            }
+        }
+
+        return $gaps;
+    }
+
+    private static function firstOfType(mixed $rows, string $key, string $type, string $field): string
+    {
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (is_array($row) && strcasecmp((string) ($row[$key] ?? ''), $type) === 0) {
+                return trim((string) ($row[$field] ?? ''));
+            }
+        }
+
+        return '';
     }
 
     /**

@@ -7,6 +7,7 @@ namespace Peoplelogy\XeroBridge\Commands;
 use Illuminate\Console\Command;
 use Peoplelogy\XeroBridge\Http\Middleware\EnsureConsoleEnabled;
 use Peoplelogy\XeroBridge\Support\Diagnostics;
+use Peoplelogy\XeroBridge\Support\Setting;
 use Peoplelogy\XeroBridge\Support\XeroConfig;
 
 /**
@@ -53,6 +54,7 @@ class StatusCommand extends Command
         $notes = $diagnostics->notes();
         $preflight = $diagnostics->preflight();
         $console = $this->console($diagnostics);
+        $settings = $diagnostics->settings();
 
         if ($this->option('json')) {
             // missing_config and connections first, exactly as before; every
@@ -67,9 +69,11 @@ class StatusCommand extends Command
                 'table_problems' => $problems,
                 'write_ledger' => $ledger,
                 'console' => $console,
+                'settings' => $settings,
             ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         } else {
             $this->render($missing, $tableProblem, $rows, $warnings, $notes, $preflight, $console, $config);
+            $this->renderSettings($settings);
         }
 
         // A connection this APP_KEY cannot decrypt fails every call with the
@@ -194,6 +198,36 @@ class StatusCommand extends Command
         }
 
         $this->components->info($this->consoleLine($console));
+    }
+
+    /**
+     * The Xero-side settings that fall back to a default, last and as
+     * information: a value that was not understood is already among the
+     * warnings above, which is what --strict counts. This table is where the
+     * host sees which of its .env lines are in use at all.
+     *
+     * @param  array<string, array<string, array<string, mixed>>>  $settings
+     */
+    private function renderSettings(array $settings): void
+    {
+        $lines = [];
+
+        foreach ($settings as $rows) {
+            foreach ($rows as $row) {
+                $lines[] = [
+                    $row['env'],
+                    Setting::show($row['value']),
+                    Setting::show($row['default']),
+                    match ($row['state']) {
+                        Setting::SET => 'set',
+                        Setting::NOT_UNDERSTOOD => '<fg=yellow>not understood: default in use</>',
+                        default => 'default',
+                    },
+                ];
+            }
+        }
+
+        $this->table(['Setting', 'In use', 'Default', 'State'], $lines);
     }
 
     /**

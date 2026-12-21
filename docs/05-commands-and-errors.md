@@ -252,8 +252,13 @@ php artisan xero-bridge:status [--json] [--strict]
 5. Notes (INFO): choices made explicitly, which are never counted.
 6. One INFO line on the test console: whether it is on and why — and, when it is on, where it is served
    and what it sits behind.
+7. The settings that fall back to a default instead of failing — the `XERO_CONTACT_*` ones that shape
+   [buyer contacts](03-contacts-payments-settings.md#settings) — each with the value in use, its default,
+   and `default` (you set nothing), `set` (yours is in use) or `not understood: default in use`. A value
+   not understood is also a WARN in step 4, which is the only place a typo there shows: the package uses
+   the default and nothing fails.
 
-Steps 3 to 6 print whatever the state of the connections, so a run that fails always says why. Long lines
+Steps 3 to 7 print whatever the state of the connections, so a run that fails always says why. Long lines
 wrap at the terminal's width: script against `--json`, not the text.
 
 **Sample output — healthy**
@@ -266,7 +271,19 @@ wrap at the terminal's width: script against `--json`, not the text.
 +---------+--------------+-------+---------------------------+----------+
 
    INFO  Test console: off (XERO_CONSOLE_ENABLED is not set).
+
++-----------------------------+----------------+----------------+---------+
+| Setting                     | In use         | Default        | State   |
++-----------------------------+----------------+----------------+---------+
+| XERO_CONTACT_NAME_CLASH     | email          | email          | default |
+| XERO_CONTACT_NAME_CLASH_MAX | 9              | 9              | default |
+| XERO_CONTACT_PERSONAL_ID    | company_number | company_number | default |
+| XERO_CONTACT_SST_FIELD      | none           | none           | default |
+| XERO_CONTACT_ADDRESS_TYPE   | POBOX          | POBOX          | default |
++-----------------------------+----------------+----------------+---------+
 ```
+
+The settings table ends every report; the samples below leave it out.
 
 **Sample output — one connection needs re-authorising**
 
@@ -366,6 +383,45 @@ wrap at the terminal's width: script against `--json`, not the text.
             "auth"
         ],
         "url": null
+    },
+    "settings": {
+        "contacts": {
+            "name_clash": {
+                "env": "XERO_CONTACT_NAME_CLASH",
+                "value": "email",
+                "default": "email",
+                "state": "default",
+                "accepts": "email, number or off"
+            },
+            "name_clash_max": {
+                "env": "XERO_CONTACT_NAME_CLASH_MAX",
+                "value": 9,
+                "default": 9,
+                "state": "default",
+                "accepts": "a whole number, kept between 2 and 50"
+            },
+            "personal_id": {
+                "env": "XERO_CONTACT_PERSONAL_ID",
+                "value": "company_number",
+                "default": "company_number",
+                "state": "default",
+                "accepts": "company_number or none"
+            },
+            "sst_field": {
+                "env": "XERO_CONTACT_SST_FIELD",
+                "value": null,
+                "default": null,
+                "state": "default",
+                "accepts": "the name of a contact property that holds nothing else of the buyer's, or none"
+            },
+            "address_type": {
+                "env": "XERO_CONTACT_ADDRESS_TYPE",
+                "value": "POBOX",
+                "default": "POBOX",
+                "state": "default",
+                "accepts": "POBOX or STREET"
+            }
+        }
     }
 }
 ```
@@ -383,6 +439,7 @@ them, so a parser written against an earlier release still finds what it reads.
 | `table_problems` | `[]`, or an object of config key → message | Keyed `database.table`, `writes.table`, `webhooks.dedupe.table` or `capture.table`. Every entry is in `warnings` too. |
 | `write_ledger` | `{enabled, strict, table, table_present, stuck}` | `table` carries the connection's prefix. With the ledger off nothing is queried and the last two are `null`. On, `table_present` is `null` when the check itself failed, and `stuck` — claims pending over an hour — is `null` whenever it was not counted. |
 | `console` | `{enabled, reason, middleware, url}` | The same gate the console applies. `url` is `null` unless the console route is registered. |
+| `settings` | `{contacts: {<setting>: {env, value, default, state, accepts}}}` | Since 1.8.0. `state` is `default`, `set` or `not_understood`; `value` is what is in use either way. Keyed by block, so a later block is added beside `contacts`. The same object is the last key of the test console's snapshot. |
 
 **What `--strict` counts**
 
@@ -401,6 +458,7 @@ undecryptable tokens on a connection that is not invalidated.
 | A connection with recent transient failures, and not invalidated | WARN |
 | A connection whose stored tokens the current `APP_KEY` cannot decrypt (`tokens_readable: false`) | WARN: put the old key in `APP_PREVIOUS_KEYS`, or re-authorise. Unless the connection is invalidated, this one also returns `1` without `--strict`: see the exit codes below |
 | The lock pre-flight did not pass: a store that supports no locks, the `null` driver, a store that is not a standard cache repository, or one that cannot be resolved or reached | WARN or ERROR, starting "Token-refresh lock is usable:" |
+| A `XERO_CONTACT_*` setting set to a value the package does not recognise | WARN: "XERO_CONTACT_NAME_CLASH is set to something this package does not recognise, so its default (email) is in use. It takes email, number or off." The value itself is never repeated: a report is pasted into tickets, and a value typed into the wrong line may be a secret |
 
 Never counted, even under `--strict`:
 
@@ -415,7 +473,7 @@ Never counted, even under `--strict`:
 - no `XERO_WEBHOOK_KEY`. Without a key no webhook route is served — webhooks are off, which is not a
   fault — so nothing about it is reported. Before 1.6.0 it was a warning. The reverse, a key with no
   route to answer Xero, is one, and is counted (above);
-- MyInvois, which status never reports on;
+- MyInvois, which status never reports on — its TIN-checker settings included, mistyped or not;
 - "No Xero organisations are connected." Nothing connected is not a failure.
 
 **Exit codes**

@@ -581,6 +581,97 @@ A contact object, identical in shape whichever path was taken.
 - Looking up by `Name` takes the first of any duplicates. Prefer `EmailAddress`, and prefer
   storing the returned `ContactID` in your own database over looking the contact up again.
 
+## Buyer details: `createForBuyer()`, `updateForBuyer()`, `findOrCreateForBuyer()`
+
+*Since 1.8.0.* The same contacts, made from a `BuyerDetails` object, so a buyer's TIN, registration or ID
+number, SST number, phone and address land in the fields an e-invoicing app reads — the same fields in
+every application. `create()`, `update()` and `firstOrCreate()` are unchanged.
+
+```php
+use Peoplelogy\XeroBridge\Contacts\BuyerAddress;
+use Peoplelogy\XeroBridge\Contacts\BuyerDetails;
+use Peoplelogy\XeroBridge\Facades\XeroBridge;
+use Peoplelogy\XeroBridge\MyInvois\IdType;
+
+$buyer = new BuyerDetails(
+    name: 'Contoh Sdn. Bhd.',
+    email: 'accounts@contoh.example',
+    phone: '+60312345678',
+    tin: 'C12345678090',
+    idType: IdType::BRN,              // or 'BRN', 'NRIC', 'PASSPORT', 'ARMY'
+    idValue: '202001012345',
+    sstNumber: 'W10-1808-32000001',   // written only where XERO_CONTACT_SST_FIELD points
+    address: BuyerAddress::text("12 Jalan Contoh\n47301 Petaling Jaya\nSelangor"),
+);
+
+$contact = XeroBridge::contacts()->findOrCreateForBuyer($buyer);
+```
+
+### Where each detail goes
+
+| Detail | Xero field | Notes |
+|---|---|---|
+| Name | `Name` | Single spaces, trimmed, at most 255 characters. Set by `createForBuyer()` only; never changed by `updateForBuyer()` |
+| TIN | `TaxNumber` | Capitals, no spaces or hyphens, as `MyInvois::check()` sends it |
+| BRN | `CompanyNumber` | As it is |
+| NRIC, passport, army number | `CompanyNumber`, type in front: `NRIC900101145678` | So it cannot be mistaken for a 12-digit BRN. `XERO_CONTACT_PERSONAL_ID=none` keeps it out of Xero |
+| SST number | the property `XERO_CONTACT_SST_FIELD` names | Xero has no field for it, so nowhere by default |
+| Phone | `Phones`, type `DEFAULT` | |
+| Address | `Addresses`, type `POBOX` | Xero prints the postal address on an invoice. `XERO_CONTACT_ADDRESS_TYPE=street` for the street one |
+| `extra: [...]` | as named | Any other contact field, e.g. `ContactNumber`. The buyer's own details win over a repeated key |
+
+Only what is known is sent, so an update never blanks a field you did not mention.
+
+**Addresses are never split or guessed.** `BuyerAddress::fields(line1:, line2:, city:, region:, postcode:,
+country:)` puts separate form fields into Xero's own. `BuyerAddress::text($oneBox)` puts each line of a
+one-box address into an address line, exactly as typed; blank lines are dropped, and anything past the
+fourth line is joined onto the fourth rather than lost.
+
+### `createForBuyer()` and a name Xero already holds
+
+Xero refuses a second contact with a name it already holds. That other contact may be a **different
+person with the same name**, so it is never used in this buyer's place — that is how one buyer's invoice
+ends up emailed to another. Instead, as `XERO_CONTACT_NAME_CLASH` says:
+
+| Setting | Names tried, in order |
+|---|---|
+| `email` (default) | `Ahmad bin Ali`, `Ahmad bin Ali (ahmad@example.com)`, `Ahmad bin Ali (2)`, `Ahmad bin Ali (3)`… |
+| `number` | `Ahmad bin Ali`, `Ahmad bin Ali (2)`, `Ahmad bin Ali (3)`… |
+| `off` | `Ahmad bin Ali`, then Xero's own `XeroValidationException` |
+
+Numbers go up to `XERO_CONTACT_NAME_CLASH_MAX` (default 9). Each try is one call to Xero. A refusal for
+anything other than the name is thrown at once. A suffix is fitted inside 255 characters by shortening
+the name, never the suffix. **The suffix prints on that buyer's invoices**, and an e-invoicing app may
+send it to LHDN as the buyer's name — check which contact field yours reads.
+
+### `updateForBuyer($contactId, $buyer, onlyBlanks: false)`
+
+Puts the buyer's details on an existing contact, without its name. With `onlyBlanks: true` the contact
+is read first and only the fields it has empty are written, for a booking form whose details are not a
+better source than your Finance team's own corrections. A `DEFAULT` phone is not taken as filled because
+a `MOBILE` one is. Nothing to write means no write; the contact is returned as read.
+
+### `findOrCreateForBuyer($buyer)`
+
+The contact with the buyer's email, or a new one from `createForBuyer()`. **Found by email only, never by
+name.** A buyer with no email always gets a new contact. A found contact is returned as it is; pass it to
+`updateForBuyer()` to refresh it.
+
+### Settings
+
+Every one has a default. A missing key, a blank value and a value not understood all take it; none of
+them throws. `php artisan xero-bridge:status` lists each with the value in use and whether yours was
+understood, and warns about one that was not — the only place such a typo shows, so a warning
+`--strict` counts. `ContactSettings::fromConfig()->describe()` returns the same, for a screen of your own.
+
+| Key | Default | Values |
+|---|---|---|
+| `XERO_CONTACT_NAME_CLASH` | `email` | `email`, `number`, `off` |
+| `XERO_CONTACT_NAME_CLASH_MAX` | `9` | 2 to 50 |
+| `XERO_CONTACT_PERSONAL_ID` | `company_number` | `company_number`, `none` |
+| `XERO_CONTACT_SST_FIELD` | none | A top-level contact property. One the buyer's other details use (`Name`, `TaxNumber`, `CompanyNumber`…) is refused |
+| `XERO_CONTACT_ADDRESS_TYPE` | `POBOX` | `POBOX`, `STREET` |
+
 ---
 
 # Payments

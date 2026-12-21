@@ -10,6 +10,58 @@ them for the *consumer*: "`Invoices::create()` now returns X instead of Y", not 
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-21
+
+Buyer details for contacts, a TIN check for forms, and invoice attachments. Everything is new; nothing
+that exists changes behaviour, except that `xero-bridge:status` ends with one more table and one more
+`--json` key. The upgrade is `composer update peoplelogy/laravel-xero-bridge` alone, and every new setting
+has a default, so none needs adding to `.env`.
+
+### Added
+
+- **`BuyerDetails` and `contacts()->createForBuyer()`, `updateForBuyer()`, `findOrCreateForBuyer()`.**
+  Put a buyer's TIN, registration or ID number, SST number, phone and address in the Xero fields an
+  e-invoicing app reads, the same way in every application: TIN → `TaxNumber`; BRN → `CompanyNumber`; an
+  NRIC, passport or army number → `CompanyNumber` with its type in front (`NRIC900101145678`); address →
+  the postal address. `BuyerAddress::fields(...)` takes separate form fields and `BuyerAddress::text()` a
+  one-box address, which goes into the address lines as typed, never split or guessed. See
+  [Buyer details](docs/03-contacts-payments-settings.md#buyer-details-createforbuyer-updateforbuyer-findorcreateforbuyer).
+- **A name Xero already holds no longer becomes someone else's contact.** `createForBuyer()` meets Xero's
+  "contact name must be unique" by trying `Name (email)`, then `Name (2)`, `Name (3)`…
+  (`XERO_CONTACT_NAME_CLASH`: `email`, the default, `number` or `off`). `findOrCreateForBuyer()` finds by
+  email only, never by name. `firstOrCreate(['Name' => …])` is unchanged and still returns the first
+  contact with that name, which may be a different person; prefer the new methods for buyers.
+- **`MyInvois::check()`**, the TIN check for a form: never throws; answers `valid`, `general`, `invalid`
+  or `unavailable` with a stable `reason`; refuses what cannot be a TIN or identifier without spending
+  one of LHDN's 60 requests a minute; knows LHDN's general TINs and the identifiers each takes; can
+  reuse a recent "yes" from the verdict record. `validate()` is unchanged. See
+  [`check()`](docs/08-myinvois-tin-validation.md#check-the-answer-for-a-form).
+- **`IdType::isPersonal()` and `IdType::normalise()`**: whether a number identifies a person, and the
+  number as LHDN wants it (`900101-14-5678` → `900101145678`).
+- **`invoices()->attachments()` and `invoices()->attachment()`**: list an invoice's files and fetch one by
+  name or id, such as the validated e-invoice an e-invoicing app attaches. Needs the
+  `accounting.attachments` scope, already in the default `XERO_SCOPES`.
+- **Settings, all with defaults:** `XERO_CONTACT_NAME_CLASH` (`email`), `XERO_CONTACT_NAME_CLASH_MAX`
+  (`9`), `XERO_CONTACT_PERSONAL_ID` (`company_number`), `XERO_CONTACT_SST_FIELD` (none),
+  `XERO_CONTACT_ADDRESS_TYPE` (`POBOX`), `MYINVOIS_CHECK_FORMAT` (`true`), `MYINVOIS_CHECK_GENERAL_TINS`
+  (`false`), `MYINVOIS_REUSE_VERDICT_DAYS` (`0`). A missing key, a blank value and a value not understood
+  all take the default; none of them throws.
+- **`xero-bridge:status` shows the contact settings**: a table at the end of the report, and a `settings`
+  key appended to `--json` and to the test console's snapshot, each setting with the value in use, its
+  default and whether yours was understood. One that was not is a WARN, so `--strict` counts it; the
+  value is never repeated. The TIN checker's settings are not in status, which never mentions MyInvois:
+  `TinCheckerSettings::fromConfig()->describe()` gives them in the same shape. See
+  [`xero-bridge:status`](docs/05-commands-and-errors.md#xero-bridgestatus).
+- **The README covers all of it**: a buyer from a form under Contacts, `check()` under MyInvois, the
+  attachment calls under Invoices, every new setting with its default in `.env.example`, and the new
+  classes in the public API under Versioning.
+
+### Fixed
+
+- **`MyInvois::validate()` now documents the `ConnectionException` it has always let through** when LHDN
+  cannot be reached at all (a timeout, DNS, TLS). It is Laravel's own, not wrapped, so code catching only
+  `MyInvoisException` lets a timeout escape. Behaviour is unchanged; `check()` never throws either.
+
 ## [1.7.3] - 2026-10-30
 
 A clean error page where `/xero/connect` used to break. The upgrade is `composer update
@@ -1348,7 +1400,8 @@ constraint changes, nothing to migrate.
 - Invoice updates refuse line items without `LineItemID`, which Xero would otherwise delete and
   recreate.
 
-[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.3...HEAD
+[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.3...v1.8.0
 [1.7.3]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.0...v1.7.1

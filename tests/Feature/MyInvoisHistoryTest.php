@@ -305,7 +305,12 @@ it('keeps no number at all for a person\'s check, and still records it', functio
         ->and($row->tin)->toBeNull()
         ->and($row->tin_last4)->toBeNull()
         ->and($row->id_value)->toBeNull()
-        ->and(json_encode($row->toArray()))
+        // The keyed hash is checked for its shape and then left out of the
+        // search below. It is 64 hex characters under a random APP_KEY, so
+        // about one run in 200 it holds "5678" or "4556" by chance -- which
+        // is how this test once failed with nothing leaked.
+        ->and($row->subject_hash)->toMatch('/^[0-9a-f]{64}$/')
+        ->and(json_encode(array_diff_key($row->toArray(), ['subject_hash' => true])))
         ->not->toContain('IG11223344556')
         ->not->toContain(HISTORY_NRIC)
         ->not->toContain('4556')

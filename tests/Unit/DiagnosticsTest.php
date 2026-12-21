@@ -1234,6 +1234,7 @@ it('appends the new checks to the console snapshot, after every existing key', f
         'table_problems',
         'write_ledger',
         'notes',
+        'settings',
     ]);
 });
 

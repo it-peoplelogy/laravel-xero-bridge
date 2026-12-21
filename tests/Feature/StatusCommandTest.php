@@ -528,6 +528,72 @@ it('describes the test console in the words xero-bridge:install uses', function 
 
 /*
 |--------------------------------------------------------------------------
+| Settings with a default
+|--------------------------------------------------------------------------
+|
+| A mistyped setting never breaks a call -- the default is used -- so this
+| report is the only place the typo surfaces.
+*/
+
+it('lists the contact settings, each on its default when the host set none', function () {
+    healthyLockStore();
+
+    [$exit, $output] = statusRun(['--strict' => true]);
+
+    expect($exit)->toBe(0)
+        ->and($output)->toContain('| Setting | In use | Default | State |')
+        ->toContain('| XERO_CONTACT_NAME_CLASH | email | email | default |')
+        ->toContain('| XERO_CONTACT_SST_FIELD | none | none | default |');
+});
+
+it('shows a setting the host set as set', function () {
+    config()->set('xero-bridge.contacts.name_clash', 'NUMBER');
+
+    expect(statusRun()[1])->toContain('| XERO_CONTACT_NAME_CLASH | number | email | set |');
+});
+
+it('warns about a contact setting it does not understand, and --strict counts it', function () {
+    healthyLockStore();
+    config()->set('xero-bridge.contacts.name_clash', 'emial');
+
+    [$exit, $output] = statusRun(['--strict' => true]);
+
+    expect($exit)->toBe(StatusCommand::EXIT_CONFIG_INCOMPLETE)
+        ->and($output)->toContain('WARN XERO_CONTACT_NAME_CLASH is set to something this package does not '
+            .'recognise, so its default (email) is in use. It takes email, number or off.')
+        ->toContain('| XERO_CONTACT_NAME_CLASH | email | email | not understood: default in use |')
+        ->not->toContain('emial')
+        // A typo is a warning, never a reason to page anyone without --strict.
+        ->and(statusRun()[0])->toBe(0);
+});
+
+it('says nothing about the TIN checker\'s settings, even mistyped with MyInvois on', function () {
+    healthyLockStore();
+    config()->set('myinvois.enabled', true);
+    config()->set('myinvois.tin_checker.check_format', 'maybe');
+
+    [$exit, $output] = statusRun(['--strict' => true]);
+
+    expect($exit)->toBe(0)
+        ->and($output)->not->toContain('MYINVOIS')
+        ->and(statusJson()['settings'])->toHaveKeys(['contacts'])
+        ->not->toHaveKey('tin_checker');
+});
+
+it('reports the settings as data', function () {
+    config()->set('xero-bridge.contacts.name_clash_max', '12');
+
+    expect(statusJson()['settings']['contacts']['name_clash_max'])->toBe([
+        'env' => 'XERO_CONTACT_NAME_CLASH_MAX',
+        'value' => 12,
+        'default' => 9,
+        'state' => 'set',
+        'accepts' => 'a whole number, kept between 2 and 50',
+    ]);
+});
+
+/*
+|--------------------------------------------------------------------------
 | --json
 |--------------------------------------------------------------------------
 */
@@ -587,5 +653,6 @@ it('keeps the json keys in order, every newer one appended', function () {
         'table_problems',
         'write_ledger',
         'console',
+        'settings',
     ]);
 });
