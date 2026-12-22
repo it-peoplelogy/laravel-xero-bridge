@@ -10,8 +10,11 @@ use Illuminate\Support\Collection;
 use Peoplelogy\XeroBridge\Client\XeroHttpClient;
 use Peoplelogy\XeroBridge\Models\XeroConnection;
 use Peoplelogy\XeroBridge\OAuth\TokenManager;
+use Peoplelogy\XeroBridge\Resources\ContactGroups;
 use Peoplelogy\XeroBridge\Resources\Contacts;
+use Peoplelogy\XeroBridge\Resources\CreditNotes;
 use Peoplelogy\XeroBridge\Resources\Invoices;
+use Peoplelogy\XeroBridge\Resources\Items;
 use Peoplelogy\XeroBridge\Resources\Payments;
 use Peoplelogy\XeroBridge\Resources\Settings;
 use Peoplelogy\XeroBridge\Support\ClientRegistry;
@@ -77,6 +80,24 @@ class XeroBridgeManager
     public function contacts(): Contacts
     {
         return $this->resource(Contacts::class);
+    }
+
+    /** Contact groups: find or make one by name, add and remove members. */
+    public function contactGroups(): ContactGroups
+    {
+        return $this->resource(ContactGroups::class);
+    }
+
+    /** Credit notes: create, allocate to an invoice, approve, void. */
+    public function creditNotes(): CreditNotes
+    {
+        return $this->resource(CreditNotes::class);
+    }
+
+    /** Items: the products and services an invoice line names by ItemCode. */
+    public function items(): Items
+    {
+        return $this->resource(Items::class);
     }
 
     public function payments(): Payments

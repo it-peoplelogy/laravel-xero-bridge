@@ -295,7 +295,7 @@ Then the invoice. Note the two keys you did not write — the connection default
   `EmailAddress` but the `Name` you supply already belongs to a different contact, the
   create fails and `firstOrCreate()` rethrows `XeroValidationException`, because its
   retry re-looks-up by the key you gave it and still finds nothing.
-- **`firstOrCreate()` takes exactly one lookup key**, either `EmailAddress` or `Name`.
+- **`firstOrCreate()` takes exactly one lookup key**: `ContactNumber`, `EmailAddress` or `Name`.
   Anything else throws `InvalidArgumentException`.
 - **Neither lookup value may contain a double quote.** Xero's filter grammar has no
   escape for it, so the package refuses rather than send a broken filter.

@@ -43,7 +43,7 @@ class XeroWriteBlocked
 
     public function __construct(
         public readonly string $connectionKey,
-        /** 'invoice.create', 'contact.create' or 'payment.create'. */
+        /** 'invoice.create', 'contact.create', 'payment.create' or 'credit_note.create'. */
         public readonly string $operation,
         /** The morph class of the record named with for(). */
         public readonly ?string $ownerType,

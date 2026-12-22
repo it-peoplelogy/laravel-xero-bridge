@@ -88,6 +88,34 @@ enum IdType: string
         return $unhyphenated;
     }
 
+    /**
+     * The number as any screen, email or export may show it: a BRN whole,
+     * because a company's registration is public, and a personal number
+     * masked.
+     */
+    public function display(string $value): string
+    {
+        return $this->isPersonal() ? self::mask($value) : $this->normalise($value);
+    }
+
+    /**
+     * "••••5678": a fixed run of four dots and the last $showLast characters,
+     * never one dot per character, because the length of a number is itself a
+     * clue to what it is. A value no longer than what would be shown is all
+     * dots. $showLast is kept between 0 and 6.
+     */
+    public static function mask(string $value, int $showLast = 4): string
+    {
+        $showLast = max(0, min(6, $showLast));
+        $clean = (string) preg_replace('/[\s\x{00A0}-]+/u', '', trim($value));
+
+        if ($showLast === 0 || mb_strlen($clean) <= $showLast) {
+            return '••••';
+        }
+
+        return '••••'.mb_substr($clean, -$showLast);
+    }
+
     /** @return list<string> */
     public static function values(): array
     {

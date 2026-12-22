@@ -95,6 +95,10 @@ function ledgerWrite(string $kind, Model $owner): array
             'Amount' => 100,
         ]),
         'contact' => XeroBridge::contacts()->for($owner)->create(['Name' => 'Acme Sdn Bhd']),
+        'credit_note' => XeroBridge::creditNotes()->for($owner)->create([
+            'Contact' => ['ContactID' => 'c-1'],
+            'LineItems' => [['Description' => 'Refund', 'Quantity' => 1, 'UnitAmount' => 100]],
+        ]),
     };
 }
 
@@ -488,7 +492,7 @@ it('sends that write unprotected, and says so, when strict mode is off', functio
         ->once();
 })->with(ledgerRecordingFailures());
 
-it('refuses an owned payment and contact in strict mode too', function (string $kind) {
+it('refuses an owned payment, contact and credit note in strict mode too', function (string $kind) {
     config()->set('xero-bridge.writes.strict', true);
     config()->set('xero-bridge.writes.table', 'not_a_real_table');
     app(TableGuard::class)->flush();
@@ -498,7 +502,7 @@ it('refuses an owned payment and contact in strict mode too', function (string $
         ->toThrow(XeroWriteLedgerUnavailableException::class, $kind.'.create');
 
     Http::assertNothingSent();
-})->with(['invoice', 'payment', 'contact']);
+})->with(['invoice', 'payment', 'contact', 'credit_note']);
 
 it('ignores a stale negative table check in strict mode', function () {
     // A worker that looked before the table existed, then had it migrated

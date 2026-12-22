@@ -9,10 +9,13 @@ use Peoplelogy\XeroBridge\Contacts\BuyerDetails;
 use Peoplelogy\XeroBridge\Contacts\ContactSettings;
 use Peoplelogy\XeroBridge\Exceptions\XeroBridgeException;
 use Peoplelogy\XeroBridge\Exceptions\XeroValidationException;
+use Peoplelogy\XeroBridge\Resources\Concerns\HasHistory;
 use Throwable;
 
 class Contacts extends Resource
 {
+    use HasHistory;
+
     protected function endpoint(): string
     {
         return 'Contacts';
@@ -56,6 +59,32 @@ class Contacts extends Resource
 
         return $this->unwrap($this->client->get($this->endpoint(), [
             'where' => sprintf('EmailAddress=="%s"', $email),
+        ]));
+    }
+
+    /**
+     * Exact-match lookup by contact code, Xero's ContactNumber.
+     *
+     * The code is the one identity an app can put on a contact and find it by
+     * again: the name is the buyer's to change and may be shared by two
+     * strangers, the email moves when they change jobs. Xero shows it nowhere
+     * on screen but keeps it unique per organisation, so a match is THE
+     * contact.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByNumber(string $contactNumber): ?array
+    {
+        $contactNumber = trim($contactNumber);
+
+        if ($contactNumber === '') {
+            return null;
+        }
+
+        $this->assertNoQuote($contactNumber, 'contact number');
+
+        return $this->unwrapFirst($this->client->get($this->endpoint(), [
+            'where' => sprintf('ContactNumber=="%s"', $contactNumber),
         ]));
     }
 
@@ -134,7 +163,7 @@ class Contacts extends Resource
      * caller can pass anything and the error message needs to name what they
      * actually sent.
      *
-     * @param  array<string, string>  $lookup  exactly one of EmailAddress or Name
+     * @param  array<string, string>  $lookup  exactly one of ContactNumber, EmailAddress or Name
      * @param  array<string, mixed>  $attributes  merged in when creating
      * @return array<string, mixed>
      */
@@ -142,16 +171,16 @@ class Contacts extends Resource
     {
         if (count($lookup) !== 1) {
             throw new InvalidArgumentException(
-                'firstOrCreate() takes exactly one lookup key, either EmailAddress or Name.'
+                'firstOrCreate() takes exactly one lookup key: ContactNumber, EmailAddress or Name.'
             );
         }
 
         $field = array_key_first($lookup);
         $value = (string) $lookup[$field];
 
-        if (! in_array($field, ['EmailAddress', 'Name'], true)) {
+        if (! in_array($field, ['ContactNumber', 'EmailAddress', 'Name'], true)) {
             throw new InvalidArgumentException(
-                "Contacts can only be looked up by EmailAddress or Name, got [{$field}]."
+                "Contacts can only be looked up by ContactNumber, EmailAddress or Name, got [{$field}]."
             );
         }
 
@@ -391,9 +420,11 @@ class Contacts extends Resource
      */
     private function lookup(string $field, string $value): ?array
     {
-        return $field === 'EmailAddress'
-            ? $this->findByEmail($value)
-            : ($this->findAllByName($value)[0] ?? null);
+        return match ($field) {
+            'ContactNumber' => $this->findByNumber($value),
+            'EmailAddress' => $this->findByEmail($value),
+            default => $this->findAllByName($value)[0] ?? null,
+        };
     }
 
     private function assertValidName(mixed $name): void

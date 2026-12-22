@@ -114,4 +114,26 @@ class Settings extends Resource
 
         return is_array($themes) ? array_values($themes) : [];
     }
+
+    /**
+     * Tracking categories, each with its Options: the Name and Option a line
+     * item's Tracking names ("Region" / "North"). Active categories only,
+     * unless $includeArchived.
+     *
+     * Xero allows two active categories per organisation, so an app that
+     * tracks by one should look it up by name here rather than assume it.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function trackingCategories(bool $includeArchived = false): array
+    {
+        $body = $this->client->get(
+            'TrackingCategories',
+            $includeArchived ? ['includeArchived' => 'true'] : [],
+        );
+
+        $categories = $body['TrackingCategories'] ?? [];
+
+        return is_array($categories) ? array_values($categories) : [];
+    }
 }
