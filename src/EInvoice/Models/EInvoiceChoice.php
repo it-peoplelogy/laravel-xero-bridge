@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Peoplelogy\XeroBridge\EInvoice\Models;
 
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -173,8 +174,24 @@ class EInvoiceChoice extends Model
         $query->where('tin_status', TinCheck::UNAVAILABLE)
             ->whereNull('retry_stopped_at')
             ->where(function (Builder $q) use ($now): void {
-                $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', $now ?? Clock::now());
+                $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', self::moment($now ?? Clock::now()));
             });
+    }
+
+    /**
+     * A moment as this table must receive it: in the app's own timezone.
+     *
+     * Eloquent writes a date's wall-clock time and drops its offset, and
+     * reads it back as the app's timezone; a value bound into a query is
+     * formatted the same way. A moment in any other zone -- a deadline worked
+     * out in Malaysian time, or "now" from a clock frozen in one, which is
+     * what Carbon 2 hands back -- is hours out once stored, and the retry runs
+     * early, late or never. Every write to this table, and every comparison
+     * made in SQL, goes through here.
+     */
+    public static function moment(DateTimeInterface $at): CarbonImmutable
+    {
+        return CarbonImmutable::instance($at)->setTimezone((string) config('app.timezone', 'UTC'));
     }
 
     /** The id type as the enum, or null. */

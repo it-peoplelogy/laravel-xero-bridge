@@ -81,7 +81,7 @@ class EInvoice
         $choice->fill([
             'connection' => $connection ?? $choice->connection,
             'wants_einvoice' => true,
-            'decided_at' => Clock::now(),
+            'decided_at' => self::storedNow(),
             'buyer_kind' => $kind,
             'details' => $buyer->toArray(),
             'id_type' => $buyer->idType->value,
@@ -105,7 +105,7 @@ class EInvoice
         $choice->fill([
             'connection' => $connection ?? $choice->connection,
             'wants_einvoice' => false,
-            'decided_at' => Clock::now(),
+            'decided_at' => self::storedNow(),
             'buyer_kind' => $kind,
             'details' => null,
             'id_type' => null,
@@ -254,7 +254,7 @@ class EInvoice
             return 'skipped';
         }
 
-        $now = Clock::now();
+        $now = self::storedNow();
 
         if ($choice->retry_until !== null && $now->greaterThan($choice->retry_until)) {
             if (! $dryRun) {
@@ -306,7 +306,13 @@ class EInvoice
      */
     private static function stored(?DateTimeInterface $at): ?CarbonImmutable
     {
-        return $at === null ? null : CarbonImmutable::instance($at)->setTimezone((string) config('app.timezone', 'UTC'));
+        return $at === null ? null : EInvoiceChoice::moment($at);
+    }
+
+    /** Now, as the database must receive it: see stored(). */
+    private static function storedNow(): CarbonImmutable
+    {
+        return EInvoiceChoice::moment(Clock::now());
     }
 
     /** One row per sale: the existing one, or a new one not yet saved. */
@@ -321,7 +327,7 @@ class EInvoice
     private function recordCheck(EInvoiceChoice $choice, TinCheck $check, bool $firstTry): void
     {
         $settings = EInvoiceSettings::fromConfig();
-        $now = Clock::now();
+        $now = self::storedNow();
 
         $choice->tin_status = $check->status;
         $choice->tin_reason = $check->reason;
@@ -345,7 +351,7 @@ class EInvoice
 
     private function stop(EInvoiceChoice $choice, string $outcome): void
     {
-        $choice->retry_stopped_at = Clock::now();
+        $choice->retry_stopped_at = self::storedNow();
         $choice->retry_outcome = $outcome;
         $choice->next_attempt_at = null;
         $choice->save();

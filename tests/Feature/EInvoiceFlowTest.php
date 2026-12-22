@@ -20,6 +20,7 @@ use Peoplelogy\XeroBridge\Events\EInvoiceTinGaveUp;
 use Peoplelogy\XeroBridge\Events\EInvoiceTinRefused;
 use Peoplelogy\XeroBridge\Events\EInvoiceTinVerified;
 use Peoplelogy\XeroBridge\MyInvois\TinCheck;
+use Peoplelogy\XeroBridge\Support\Clock;
 
 /*
 | A sale's e-invoice from the buyer's answer before payment to the retry of a
@@ -46,6 +47,11 @@ beforeEach(function () {
 
     // 10 Dec 2026, 10:00 in Kuala Lumpur.
     Carbon::setTestNow(CarbonImmutable::parse('2026-12-10 10:00', 'Asia/Kuala_Lumpur'));
+
+    // Frozen in Kuala Lumpur time, not the app's UTC, so a moment stored
+    // without converting it is eight hours out and the tests below see it.
+    // Read it back with Clock::now(), never CarbonImmutable::now(): on
+    // Carbon 2 that one ignores Carbon::setTestNow() and gives real time.
 
     // After the clock is set, so its token is fresh on the test's own clock.
     connection();
@@ -130,6 +136,10 @@ it('records a yes with the details encrypted and lets a buyer with a valid TIN p
         ->and($choice->displayId())->toBe('••••5678')
         ->and($choice->buyer()->idValue)->toBe('900101-14-5678');
 
+    // Stored as the same instant, whatever zone the clock was frozen in.
+    expect($choice->refresh()->decided_at->equalTo(Clock::now()))->toBeTrue()
+        ->and($choice->tin_checked_at->equalTo(Clock::now()))->toBeTrue();
+
     // Encrypted at rest: the ID number is nowhere in the stored row.
     $raw = (string) DB::table('einvoice_choices')->value('details');
     expect($raw)->not->toContain('900101')->and($raw)->not->toContain('Aminah');
@@ -156,7 +166,7 @@ it('lets the buyer pay when LHDN cannot be reached, and holds the invoice for th
     expect($choice->tin_status)->toBe(TinCheck::UNAVAILABLE)
         ->and($choice->canPay())->toBeTrue()
         ->and($choice->shouldHoldInvoice())->toBeTrue()
-        ->and($choice->next_attempt_at->equalTo(CarbonImmutable::now()->addMinutes(15)))->toBeTrue()
+        ->and($choice->next_attempt_at->equalTo(Clock::now()->addMinutes(15)))->toBeTrue()
         // Until the sale is made, the window runs from now.
         ->and($choice->retry_until->toDateString())->toBe('2026-12-31');
 });
@@ -229,7 +239,7 @@ it('takes a late request only with the switch on and the window open', function 
     Http::fake();
     $order = flowOrder();
     EInvoice::decline($order);
-    EInvoice::saleMade($order, CarbonImmutable::now());
+    EInvoice::saleMade($order, Clock::now());
 
     expect(EInvoice::acceptsLateRequest($order))->toBeFalse();
 
@@ -260,9 +270,9 @@ it('approves the held invoice once LHDN accepts the TIN', function () {
     $order = flowOrder();
 
     $choice = EInvoice::choose($order, flowBuyer());
-    EInvoice::saleMade($order, CarbonImmutable::now(), 'inv-1', 'c-1', held: $choice->shouldHoldInvoice());
+    EInvoice::saleMade($order, Clock::now(), 'inv-1', 'c-1', held: $choice->shouldHoldInvoice());
 
-    Carbon::setTestNow(CarbonImmutable::now()->addMinutes(16));
+    Carbon::setTestNow(Clock::now()->addMinutes(16));
     $this->artisan('myinvois:retry-tin-checks')->assertSuccessful();
 
     $choice->refresh();
@@ -291,12 +301,12 @@ it('leaves the invoice held and tells Finance when the contact cannot be updated
     $order = flowOrder();
 
     $choice = EInvoice::choose($order, flowBuyer());
-    EInvoice::saleMade($order, CarbonImmutable::now(), 'inv-1', 'c-1', held: true);
+    EInvoice::saleMade($order, Clock::now(), 'inv-1', 'c-1', held: true);
 
     // Xero now refuses every write: the contact cannot take the checked TIN.
     config()->set('flow.xero_down', true);
 
-    Carbon::setTestNow(CarbonImmutable::now()->addMinutes(16));
+    Carbon::setTestNow(Clock::now()->addMinutes(16));
     $this->artisan('myinvois:retry-tin-checks')->assertSuccessful();
 
     expect($choice->refresh()->retry_outcome)->toBe(EInvoiceChoice::VERIFIED)
@@ -329,7 +339,7 @@ it('never treats an unchecked TIN as verified, and tells Finance what differs', 
     flowLhdn(503);
     $order = flowOrder();
     $choice = EInvoice::choose($order, flowBuyer());
-    EInvoice::saleMade($order, CarbonImmutable::now(), xeroContactId: 'c-1');
+    EInvoice::saleMade($order, Clock::now(), xeroContactId: 'c-1');
 
     $sync = EInvoice::syncContact($choice->refresh());
 
@@ -366,7 +376,7 @@ it('asks nothing before the next try is due', function () {
     flowLhdn(503, 200);
     EInvoice::choose(flowOrder(), flowBuyer());
 
-    Carbon::setTestNow(CarbonImmutable::now()->addMinutes(5));
+    Carbon::setTestNow(Clock::now()->addMinutes(5));
     $this->artisan('myinvois:retry-tin-checks')->expectsOutputToContain('No TIN check is waiting')->assertSuccessful();
 });
 
@@ -378,7 +388,7 @@ it('stops and tells Finance when LHDN refuses on a retry', function () {
     $order = flowOrder();
 
     EInvoice::choose($order, flowBuyer());
-    Carbon::setTestNow(CarbonImmutable::now()->addMinutes(16));
+    Carbon::setTestNow(Clock::now()->addMinutes(16));
     $this->artisan('myinvois:retry-tin-checks')->assertSuccessful();
 
     expect(EInvoice::for($order)->retry_outcome)->toBe(EInvoiceChoice::REFUSED);
@@ -398,7 +408,7 @@ it('gives up at the end of the window without asking LHDN again', function () {
     $order = flowOrder();
 
     EInvoice::choose($order, flowBuyer());
-    EInvoice::saleMade($order, CarbonImmutable::now(), 'inv-1', held: true);
+    EInvoice::saleMade($order, Clock::now(), 'inv-1', held: true);
 
     Carbon::setTestNow(CarbonImmutable::parse('2027-01-01 00:10', 'Asia/Kuala_Lumpur'));
     $this->artisan('myinvois:retry-tin-checks')->assertSuccessful();
@@ -416,7 +426,7 @@ it('lists what is due on a dry run and changes nothing', function () {
     $order = flowOrder();
     EInvoice::choose($order, flowBuyer());
 
-    Carbon::setTestNow(CarbonImmutable::now()->addMinutes(16));
+    Carbon::setTestNow(Clock::now()->addMinutes(16));
     $this->artisan('myinvois:retry-tin-checks --dry-run')->expectsOutputToContain('1 waiting')->assertSuccessful();
 
     expect(EInvoice::for($order)->attempts)->toBe(1);
@@ -427,6 +437,16 @@ it('lists what is due on a dry run and changes nothing', function () {
 | Settings
 |--------------------------------------------------------------------------
 */
+
+it('stores every moment in the app\'s timezone, so it reads back as the same instant', function () {
+    $kl = CarbonImmutable::parse('2026-12-10 10:00', 'Asia/Kuala_Lumpur');
+
+    expect(EInvoiceChoice::moment($kl)->format('Y-m-d H:i e'))->toBe('2026-12-10 02:00 UTC')
+        ->and(EInvoiceChoice::moment($kl)->equalTo($kl))->toBeTrue();
+
+    config()->set('app.timezone', 'Asia/Kuala_Lumpur');
+    expect(EInvoiceChoice::moment(CarbonImmutable::parse('2026-12-10 02:00', 'UTC'))->format('H:i'))->toBe('10:00');
+});
 
 it('falls back to every default on missing or mistyped settings', function () {
     $settings = EInvoiceSettings::fromConfig([
