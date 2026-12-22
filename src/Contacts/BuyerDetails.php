@@ -94,6 +94,74 @@ final class BuyerDetails
     }
 
     /**
+     * A copy with more Xero contact fields. A key given here replaces the
+     * same key in the copy's extra fields; the buyer's own details still win
+     * over both, as toContact() says.
+     *
+     * @param  array<string, mixed>  $extra
+     */
+    public function with(array $extra): self
+    {
+        return new self(
+            name: $this->name,
+            email: $this->email,
+            phone: $this->phone,
+            tin: $this->tin,
+            idType: $this->idType,
+            idValue: $this->idValue,
+            sstNumber: $this->sstNumber,
+            address: $this->address,
+            firstName: $this->firstName,
+            lastName: $this->lastName,
+            extra: $extra + $this->extra,
+        );
+    }
+
+    /**
+     * Everything given, as stored by an e-invoice choice and read back by
+     * fromArray(). It holds the ID number, so it is personal data: the choice
+     * keeps it encrypted, and it belongs nowhere else.
+     *
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        return [
+            'name' => $this->name,
+            'email' => $this->email,
+            'phone' => $this->phone,
+            'tin' => $this->tin,
+            'id_type' => $this->idType?->value,
+            'id_value' => $this->idValue,
+            'sst_number' => $this->sstNumber,
+            'address' => $this->address?->toArray(),
+            'first_name' => $this->firstName,
+            'last_name' => $this->lastName,
+            'extra' => $this->extra,
+        ];
+    }
+
+    /** @param  array<string, mixed>  $stored  what toArray() wrote */
+    public static function fromArray(array $stored): self
+    {
+        $text = static fn (string $key): ?string => is_scalar($stored[$key] ?? null) ? (string) $stored[$key] : null;
+
+        return new self(
+            name: (string) ($text('name') ?? ''),
+            email: $text('email'),
+            phone: $text('phone'),
+            tin: $text('tin'),
+            idType: $text('id_type'),
+            idValue: $text('id_value'),
+            sstNumber: $text('sst_number'),
+            address: is_array($stored['address'] ?? null) ? BuyerAddress::fromArray($stored['address']) : null,
+            firstName: $text('first_name'),
+            lastName: $text('last_name'),
+            extra: is_array($stored['extra'] ?? null) ? $stored['extra'] : [],
+        );
+    }
+
+    /**
      * The Xero contact fields for these details, WITHOUT the name: the name is
      * decided by createForBuyer() and never changed by updateForBuyer().
      *

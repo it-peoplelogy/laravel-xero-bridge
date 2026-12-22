@@ -706,6 +706,47 @@ return [
         | invoice. Default: POBOX.
         */
         'address_type' => env('XERO_CONTACT_ADDRESS_TYPE'),
+
+        /*
+        | How syncForBuyer() looks for a buyer's existing contact, in order:
+        | code, email, name. A contact found by email or name that already
+        | carries ANOTHER contact code is someone else and is passed over.
+        | Default: code,email. A name alone matches whoever shares it.
+        */
+        'match' => env('XERO_CONTACT_MATCH'),
+
+        /*
+        | id: each contact gets a contact code (ContactNumber), the BRN for a
+        | company and a keyed hash of the ID for a person, never the number
+        | itself. none: no code is written or looked up. Default: id.
+        */
+        'code' => env('XERO_CONTACT_CODE'),
+
+        /*
+        | The key for a person's contact code. Default: derived from APP_KEY.
+        | Changing either changes every person's code.
+        */
+        'code_key' => env('XERO_CONTACT_CODE_KEY'),
+
+        /*
+        | What syncForBuyer() may write on a contact Xero already has.
+        |   fill_blanks        fill its empty fields. Default: true.
+        |   replace_verified   replace its TIN and BRN or ID number when
+        |                      MyInvois has just confirmed the new pair.
+        |                      Default: true.
+        |   replace_others     replace email, phone, address and names that
+        |                      differ. Default: false: a difference is
+        |                      reported instead, and the contact kept.
+        */
+        'fill_blanks' => env('XERO_CONTACT_FILL_BLANKS'),
+        'replace_verified' => env('XERO_CONTACT_REPLACE_VERIFIED'),
+        'replace_others' => env('XERO_CONTACT_REPLACE_OTHERS'),
+
+        /*
+        | A contact group every buyer's contact joins, made if missing, so one
+        | app's buyers can be filtered in Xero. Default: none.
+        */
+        'group' => env('XERO_CONTACT_GROUP'),
     ],
 
     /*

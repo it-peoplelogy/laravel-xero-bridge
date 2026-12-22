@@ -1,6 +1,6 @@
 # Commands, errors and token lifecycle
 
-Everything in this document is about operating the package rather than calling the Xero API: the four
+Everything in this document is about operating the package rather than calling the Xero API: the
 Artisan commands, what keeps a connection alive, and what to catch when something fails.
 
 Three facts drive the whole design, and they are worth reading before anything else:
@@ -14,7 +14,7 @@ Three facts drive the whole design, and they are worth reading before anything e
 
 ## Part 1 — Artisan commands
 
-All four commands are registered by the service provider; there is nothing to wire up.
+All six commands are registered by the service provider; there is nothing to wire up.
 
 | Command | What it is for |
 |---|---|
@@ -22,6 +22,8 @@ All four commands are registered by the service provider; there is nothing to wi
 | `xero-bridge:status` | Monitoring: connection health, the package's own tables, the lock store. Never calls Xero. |
 | `xero-bridge:refresh-tokens` | Scheduled hourly: keeps every connection alive. |
 | `xero-bridge:prune` | Scheduled daily: trims the package's optional tables. |
+| `myinvois:status` | Since 1.9.0: whether MyInvois is set up, and every TIN check and e-invoice setting. Never calls LHDN. |
+| `myinvois:retry-tin-checks` | Since 1.9.0, scheduled every 15 minutes when you use [e-invoice requests](11-einvoice-requests.md): asks LHDN again about TINs it could not check. |
 
 ### `xero-bridge:install`
 
@@ -719,6 +721,55 @@ Schedule::command('xero-bridge:prune')->daily();
   reports the same stuck claims as a warning while `XERO_WRITES_LEDGER` is on.
 - Rows are deleted 1,000 at a time, so a first prune over a year of rows does not lock a production table
   in one statement.
+- The `einvoice_choices` table is never pruned: it is the record that a buyer was asked.
+
+### `myinvois:status`
+
+*Since 1.9.0.* The MyInvois side of the package, as this environment has it.
+
+```bash
+php artisan myinvois:status
+php artisan myinvois:status --json
+```
+
+It prints whether MyInvois is on and in which environment, what is missing (a client id or secret, an
+unknown environment), a warning for each setting that was not understood, notes on settings that do
+nothing as things stand, and a table of every TIN check, e-invoice and classification setting with the
+value in use, its default and its state.
+
+- **Why not in `xero-bridge:status`?** That report is about Xero. An install that never turns MyInvois on
+  must never see these settings there, let alone a warning about one.
+- **Exit codes:** `0`, or `1` when MyInvois is on and a credential or the environment is missing. A host
+  that has not turned it on has nothing to fix, so `0`.
+- **Never calls LHDN, and prints no secret.** A missing client id or secret is named; a set one is never
+  shown. The finance and enquiry addresses show only as set or not set, and a setting that was not
+  understood is named, its value never repeated.
+- `--json` gives `enabled`, `problems`, `einvoice_table`, `warnings`, `notes` and `settings` (keyed
+  `tin_checker`, `einvoice`, `classification`, each row as in `xero-bridge:status`).
+
+### `myinvois:retry-tin-checks`
+
+*Since 1.9.0.* Asks LHDN again about every e-invoice TIN it could not check when the buyer gave it, until
+it answers or the buyer's window closes. See [the retry](11-einvoice-requests.md#when-lhdn-cannot-be-reached-the-retry).
+
+```php
+Schedule::command('myinvois:retry-tin-checks')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();
+```
+
+```text
+Booking #1042  verified
+Booking #1057  waiting
+1 verified, 1 waiting
+```
+
+- Schedule it at least as often as `EINVOICE_RETRY_EVERY_MINUTES` (15 by default). A run between two due
+  times asks nothing, and most runs find nothing due: one query, no call to LHDN.
+- `--dry-run` lists what is due and what would be given up, and sends nothing to LHDN, Xero or anyone.
+- Each choice ends its run as `verified`, `refused`, `gave_up`, `waiting` or `skipped`.
+- With no `einvoice_choices` table it says how to publish one and exits `0`.
 
 ---
 

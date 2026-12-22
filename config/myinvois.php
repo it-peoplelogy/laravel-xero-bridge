@@ -272,6 +272,116 @@ return [
         'reuse_verdict_days' => env('MYINVOIS_REUSE_VERDICT_DAYS'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | The buyer's e-invoice choice, the request window and the retry
+    |--------------------------------------------------------------------------
+    |
+    | For an app that asks each buyer, before payment, whether they want an
+    | e-invoice in their own name: EInvoice::choose() records the answer and
+    | the details in its own table (publish `myinvois-migrations`), checks the
+    | TIN, and retries a check LHDN could not answer. Nothing here does
+    | anything until the app calls it. Every value is read through a default:
+    | a missing, blank or unrecognised value uses the one named below.
+    */
+
+    'einvoice' => [
+        /*
+        | When a buyer's chance to ask for an e-invoice ends, counted from the
+        | sale (its payment, or its invoice when it is invoiced first):
+        |   month_end  the end of the calendar month of the sale (default)
+        |   hours      EINVOICE_WINDOW_HOURS after it
+        |   earlier    whichever of the two comes first
+        */
+        'window' => env('EINVOICE_WINDOW'),
+
+        /*
+        | Hours after the sale, for `hours` and `earlier`. Default: 24.
+        | Kept between 1 and 744 (a month).
+        */
+        'window_hours' => env('EINVOICE_WINDOW_HOURS'),
+
+        /*
+        | The clock the month ends on. Default: Asia/Kuala_Lumpur.
+        */
+        'timezone' => env('EINVOICE_TIMEZONE'),
+
+        /*
+        | Whether a buyer who said no before paying may still ask afterwards,
+        | themselves, while the window is open. Off, an app hides every
+        | after-payment "Request e-invoice" button, link and line, and points
+        | the buyer at the enquiry email instead. Default: false.
+        */
+        'request_after_payment' => env('EINVOICE_REQUEST_AFTER_PAYMENT'),
+
+        /*
+        | Where a buyer is told to write about payments and late e-invoice
+        | requests, on the return page and in receipts. Empty shows no line.
+        | Default: empty. The sentence is the `xero-bridge::einvoice.enquiry`
+        | translation, so each language can be reworded.
+        */
+        'enquiry_email' => env('EINVOICE_ENQUIRY_EMAIL'),
+
+        /*
+        | When LHDN cannot be reached while the buyer checks their TIN: true
+        | lets them pay anyway and retries the check; false keeps them on the
+        | form until it passes or they untick the box. Default: true.
+        */
+        'proceed_when_unavailable' => env('EINVOICE_PROCEED_WHEN_UNAVAILABLE'),
+
+        /*
+        | Raise the invoice of a sale whose TIN is still unchecked as Awaiting
+        | Approval, so an e-invoicing app that sends every approved invoice
+        | does not send it with details LHDN may refuse. Approved by the retry
+        | once the TIN passes (see approve_when_verified). Default: true.
+        */
+        'hold_unverified' => env('EINVOICE_HOLD_UNVERIFIED'),
+
+        /*
+        | Approve a held invoice in Xero as soon as its TIN passes. Off, the
+        | app approves it on the EInvoiceTinVerified event. Default: true.
+        */
+        'approve_when_verified' => env('EINVOICE_APPROVE_WHEN_VERIFIED'),
+
+        /*
+        | Minutes between two tries of a check LHDN could not answer. The
+        | retry stops at the end of the window. Default: 15. Kept between 5
+        | and 1440. Schedule `myinvois:retry-tin-checks` at least this often.
+        */
+        'retry_every_minutes' => env('EINVOICE_RETRY_EVERY_MINUTES'),
+
+        /*
+        | Who is emailed when a check is given up at the end of the window or
+        | refused on a retry, when a passed TIN could not be put on the
+        | contact, and when a buyer's contact holds details the contact rules
+        | did not let the package replace. Comma-separated. Empty sends
+        | nothing; the events fire either way. Default: empty.
+        */
+        'finance_email' => env('EINVOICE_FINANCE_EMAIL'),
+
+        /*
+        | LHDN's classification code for each line, three digits as its code
+        | list numbers them. A map only, for now: how the code reaches the
+        | e-invoice depends on the app that submits it, so the package writes
+        | nothing to Xero from it. Read with EInvoice::classificationFor().
+        |
+        |   default       any item not in the map. Default: 022 (Others).
+        |   consolidated  the monthly consolidated e-invoice. Default: 004.
+        |   items         item code => code: an array here, or in the env as
+        |                 "WORKSHOP=010,BOOK=022". Default: none.
+        */
+        'classification' => [
+            'default' => env('EINVOICE_CLASSIFICATION_DEFAULT'),
+            'consolidated' => env('EINVOICE_CLASSIFICATION_CONSOLIDATED'),
+            'items' => env('EINVOICE_CLASSIFICATION_ITEMS'),
+        ],
+
+        /*
+        | The table of choices. A bare name; the connection adds its prefix.
+        */
+        'table' => env('EINVOICE_TABLE', 'einvoice_choices'),
+    ],
+
     'database' => [
         'connection' => env('MYINVOIS_DB_CONNECTION'),   // null => default connection
     ],

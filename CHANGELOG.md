@@ -10,7 +10,76 @@ them for the *consumer*: "`Invoices::create()` now returns X instead of Y", not 
 
 ## [Unreleased]
 
-## [1.8.0] - 2026-12-21
+## [1.9.0] - 2026-12-22
+
+The buyer's e-invoice answer before payment, a retry for TINs LHDN could not check, rules for keeping a
+buyer's contact up to date, and the Xero endpoints applications were reaching with `request()`. Everything
+is new and every new setting has a default, so the upgrade is `composer update` alone — plus, to use
+e-invoice requests, publishing and running the `myinvois-migrations` for the new `einvoice_choices` table.
+Nothing that exists changes behaviour, except that `xero-bridge:status` lists six of the seven new
+contact settings (the seventh, `XERO_CONTACT_CODE_KEY`, is a key and is never shown). The CI now runs on
+pull requests and release tags only.
+
+### Added
+
+- **E-invoice requests, before payment** ([docs](docs/11-einvoice-requests.md)). `EInvoice::choose($sale,
+  $buyer)` records a buyer's yes with their details encrypted, one row per sale, and checks the TIN with
+  `MyInvois::check()`; `canPay()` says whether they may go on. `EInvoice::decline($sale)` records a no.
+  `EInvoice::syncContact()` puts the buyer on their Xero contact and `saleMade()` starts their window.
+- **A retry for a TIN LHDN could not check.** The buyer pays anyway (`EINVOICE_PROCEED_WHEN_UNAVAILABLE`),
+  the invoice is raised Awaiting Approval (`EINVOICE_HOLD_UNVERIFIED`), and the new
+  `myinvois:retry-tin-checks` asks again every `EINVOICE_RETRY_EVERY_MINUTES` (15) until LHDN answers or the
+  window closes. A yes puts the checked TIN on the contact, then approves the invoice
+  (`EINVOICE_APPROVE_WHEN_VERIFIED`). Events: `EInvoiceTinVerified`, `EInvoiceTinRefused`,
+  `EInvoiceTinGaveUp`. With `EINVOICE_FINANCE_EMAIL` set, a plain email goes out too — never with a whole
+  TIN or ID number.
+- **The request window**: `EINVOICE_WINDOW` = `month_end` (the end of the sale's calendar month, the
+  default), `hours` (`EINVOICE_WINDOW_HOURS`, 24) or `earlier`, in `EINVOICE_TIMEZONE`
+  (`Asia/Kuala_Lumpur`). `EInvoiceWindow` gives the close for any sale.
+- **After payment**: `EInvoice::enquiryLine()`, the "write to us" sentence for return pages and receipts
+  when `EINVOICE_ENQUIRY_EMAIL` is set, in English, Malay and Simplified Chinese (publish
+  `xero-bridge-translations` to reword it). `EInvoice::acceptsLateRequest()`, off unless
+  `EINVOICE_REQUEST_AFTER_PAYMENT=true`.
+- **LHDN classification codes**: `EInvoice::classificationFor($itemCode)` and `Classification`, a map from
+  item code to code with defaults `022` and `004` for the consolidated e-invoice. A map only: nothing is
+  written to Xero from it.
+- **`myinvois:status`**: whether MyInvois is set up, and every TIN check, e-invoice and classification
+  setting with the value in use, its default and whether yours was understood. `--json` too. Kept apart
+  from `xero-bridge:status`, which still never mentions MyInvois.
+- **`contacts()->syncForBuyer()`**: the buyer's contact, found or made, and brought up to date as far as
+  the contact rules allow ([docs](docs/03-contacts-payments-settings.md#keeping-a-buyers-contact-up-to-date-syncforbuyer)).
+  Every buyer gets a contact code in `ContactNumber`: a company's BRN, a keyed hash for a person, never
+  their number. Found by code, then email (`XERO_CONTACT_MATCH`); a contact with someone else's code is
+  passed over. On a found contact, blanks are filled (`XERO_CONTACT_FILL_BLANKS`), the TIN and ID number
+  are replaced only when MyInvois has just confirmed them (`XERO_CONTACT_REPLACE_VERIFIED`), and the rest
+  is reported as `differences` rather than overwritten (`XERO_CONTACT_REPLACE_OTHERS`). The name and an
+  existing code are never changed. `XERO_CONTACT_GROUP` puts every buyer in one contact group.
+  `findOrCreateForBuyer()` is unchanged.
+- **Credit notes**: `XeroBridge::creditNotes()` — `create()` (with the write ledger's duplicate
+  protection), `find()`, `list()`, `forContact()`, `allocate()` against an invoice, `authorise()`,
+  `void()`, `delete()`.
+- **Contact groups**: `XeroBridge::contactGroups()` — `all()`, `find()`, `findByName()`, `create()`,
+  `findOrCreate()`, `addContacts()`, `removeContact()`.
+- **Items**: `XeroBridge::items()` — `all()`, `findByCode()`, `create()`, `update()`, `firstOrCreate()`.
+- **History and notes** on contacts, invoices and credit notes: `history($id)` and `addNote($id, $text)`,
+  a note over Xero's 2,500 characters cut with `…` rather than refused.
+- **`contacts()->findByNumber()`**, and `firstOrCreate()` takes `ContactNumber` as its lookup key.
+- **`invoices()->editLines($id, $edit)`**: change the lines an invoice has without clearing what the
+  change does not mention — `Tracking` above all — and without the delete-and-recreate
+  `replacingLineItems()` opts into.
+- **`settings()->trackingCategories()`**, with their options.
+- **`XeroBridge::assertReadyToConnect()`**: ask whether `/xero/connect` can start, and show the setting to
+  fix on your own page. Until now only the internal `XeroConfig` could be asked.
+- **`IdType::display()` and `IdType::mask()`**: a number as a screen may show it — a BRN whole, a personal
+  number as `••••5678`.
+- **`BuyerDetails::with()`, `toArray()` and `fromArray()`**, and `BuyerAddress::toArray()` and
+  `fromArray()`.
+- **The `einvoice_choices` migration**, published with the other `myinvois-migrations`, guarded like
+  them: a table of that name that is not the package's is refused, never altered.
+
+### Changed
+
+- **CI runs on pull requests and on `v*` tags**, no longer on every push to `main`.
 
 Buyer details for contacts, a TIN check for forms, and invoice attachments. Everything is new; nothing
 that exists changes behaviour, except that `xero-bridge:status` ends with one more table and one more
@@ -1400,7 +1469,8 @@ constraint changes, nothing to migrate.
 - Invoice updates refuse line items without `LineItemID`, which Xero would otherwise delete and
   recreate.
 
-[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.3...v1.8.0
 [1.7.3]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.1...v1.7.2

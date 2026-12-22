@@ -655,7 +655,103 @@ a `MOBILE` one is. Nothing to write means no write; the contact is returned as r
 
 The contact with the buyer's email, or a new one from `createForBuyer()`. **Found by email only, never by
 name.** A buyer with no email always gets a new contact. A found contact is returned as it is; pass it to
-`updateForBuyer()` to refresh it.
+`updateForBuyer()` to refresh it. Unchanged since 1.8.0; for a buyer who comes back, prefer
+`syncForBuyer()`.
+
+## Keeping a buyer's contact up to date: `syncForBuyer()`
+
+*Since 1.9.0.* The buyer's contact, found or made, and brought up to date as far as the contact rules
+allow. It is what [`EInvoice::syncContact()`](11-einvoice-requests.md#the-buyers-contact-synccontact)
+calls.
+
+```php
+$sync = XeroBridge::contacts()->syncForBuyer($buyer, verified: $check->status === 'valid');
+
+$sync->contactId();       // raise the invoice to this
+$sync->created;           // true: a new contact
+$sync->foundBy;           // code, email, name or id; null when created
+$sync->written;           // the fields written to a contact Xero already had
+$sync->differences;       // ['EmailAddress' => [on file, given], ...]: not written
+$sync->hasDifferences();
+```
+
+Pass `contactId:` when the contact is already known, to skip the search.
+
+### The contact code
+
+Every buyer is given a **contact code**, in Xero's `ContactNumber`. Xero keeps it unique per organisation
+and shows it nowhere on screen, so it is the one identity an app can put on a contact and find it by
+again: a name is shared by strangers, and an email moves when someone changes jobs.
+
+| Buyer | Code |
+|---|---|
+| a company | its BRN, as LHDN writes it: `202001012345` |
+| a person | `ID-` and 24 characters of a keyed hash of their ID type and number: `ID-3f9a…`. The number itself is never in Xero's contact code |
+| no ID given, or `XERO_CONTACT_CODE=none` | none |
+
+A person's hash is keyed with `XERO_CONTACT_CODE_KEY`, or with a key derived from `APP_KEY` when that
+is empty. Change the key and every person's code changes with it: they are found by email instead, and
+given the new code. Set `XERO_CONTACT_CODE_KEY` once if several apps share an organisation, so they give
+the same person the same code.
+
+### Finding the contact
+
+In the order `XERO_CONTACT_MATCH` names: `code,email` by default, `name` on request.
+
+- **By code**: `ContactNumber` equal to the buyer's. A match is the buyer.
+- **By email**, then **by name**: a contact that has a code, and a different one, is **someone else** —
+  a colleague on a shared inbox, a namesake — and is passed over. One with no code is taken, and given the
+  buyer's.
+- **Nothing found**: a new contact under [`createForBuyer()`'s name rules](#createforbuyer-and-a-name-xero-already-holds),
+  with the buyer's code. If Xero refuses it because another sync made the same buyer's contact a moment
+  earlier, that one is used.
+
+A name alone matches whoever else shares it, which is why it is not in the default.
+
+### What is written to a contact Xero already has
+
+| The contact holds | Default | Setting |
+|---|---|---|
+| nothing in that field | filled | `XERO_CONTACT_FILL_BLANKS` |
+| a different TIN or BRN / ID number | replaced **only with `verified: true`**, which says MyInvois has just confirmed the buyer's pair; otherwise reported | `XERO_CONTACT_REPLACE_VERIFIED` |
+| a different email, phone, address or name parts | reported, not written | `XERO_CONTACT_REPLACE_OTHERS` |
+| a different contact code | reported, never written: a code on file is that contact's identity | — |
+| any name | never changed | — |
+
+A field is compared as text, trimmed and single-spaced, and a phone by its digits, so `012-345 6789` and
+`0123456789` are the same number. A phone or address is compared with the entry of the same type.
+
+`differences` is `[field => [on file, given]]`. A personal ID number in `CompanyNumber` and an
+individual's TIN (`IG…`) are **masked on both sides** (`••••5678`), because a difference is meant to be
+shown to someone; a BRN and a company's TIN are shown whole.
+
+### A contact group
+
+With `XERO_CONTACT_GROUP` set, every buyer's contact joins that group, which is made if Xero has none —
+so Finance can find every buyer who came through the app. A contact already in it is left alone, and a
+failure to join (a missing scope, say) is reported and does not fail the sync.
+
+## Contact codes, groups and notes
+
+*Since 1.9.0.*
+
+```php
+XeroBridge::contacts()->findByNumber('202001012345');    // by ContactNumber; null for a blank code
+
+XeroBridge::contacts()->addNote($contactId, 'TIN confirmed by phone');   // History and notes
+XeroBridge::contacts()->history($contactId);
+
+$groups = XeroBridge::contactGroups();
+$groups->all();
+$group = $groups->findOrCreate('Online buyers');          // the ACTIVE group with that name, or a new one
+$groups->addContacts($group['ContactGroupID'], [$contactId, $otherId]);   // safe to repeat
+$groups->removeContact($group['ContactGroupID'], $contactId);
+```
+
+`firstOrCreate()` takes `ContactNumber` as its lookup key too.
+
+`addNote()` trims the note, refuses an empty one, and cuts one over Xero's 2,500 characters with `…`
+rather than having Xero refuse it. Invoices and credit notes have the same two methods.
 
 ### Settings
 
@@ -671,6 +767,16 @@ understood, and warns about one that was not — the only place such a typo show
 | `XERO_CONTACT_PERSONAL_ID` | `company_number` | `company_number`, `none` |
 | `XERO_CONTACT_SST_FIELD` | none | A top-level contact property. One the buyer's other details use (`Name`, `TaxNumber`, `CompanyNumber`…) is refused |
 | `XERO_CONTACT_ADDRESS_TYPE` | `POBOX` | `POBOX`, `STREET` |
+| `XERO_CONTACT_MATCH` | `code,email` | `code`, `email`, `name`, comma-separated, in order |
+| `XERO_CONTACT_CODE` | `id` | `id`, `none` |
+| `XERO_CONTACT_CODE_KEY` | a key derived from `APP_KEY` | any string |
+| `XERO_CONTACT_FILL_BLANKS` | `true` | `true`, `false` |
+| `XERO_CONTACT_REPLACE_VERIFIED` | `true` | `true`, `false` |
+| `XERO_CONTACT_REPLACE_OTHERS` | `false` | `true`, `false` |
+| `XERO_CONTACT_GROUP` | none | a contact group name; `none` for none |
+
+The last seven are read by `syncForBuyer()` only. `XERO_CONTACT_CODE_KEY` is a key, so `xero-bridge:status`
+does not list it.
 
 ---
 
@@ -1495,6 +1601,37 @@ You receive the array under `BrandingThemes`.
 - Payment services attached to a theme are a separate endpoint
   (`GET /BrandingThemes/{id}/PaymentServices`, scope `paymentservices`) that this package does not
   wrap. Reach it with `XeroBridge::request()`.
+
+### trackingCategories()
+
+*Since 1.9.0.* The organisation's tracking categories, each with its `Options`: the `Name` and `Option`
+a line item's `Tracking` names.
+
+```php
+XeroBridge::settings()->trackingCategories();                        // active ones
+XeroBridge::settings()->trackingCategories(includeArchived: true);
+```
+
+```php
+['TrackingCategoryID' => '…', 'Name' => 'Region', 'Status' => 'ACTIVE',
+ 'Options' => [['TrackingOptionID' => '…', 'Name' => 'North', 'Status' => 'ACTIVE'], …]]
+```
+
+Xero allows two active categories per organisation, so an app that tracks by one should look it up by
+name here rather than assume it.
+
+### Items
+
+*Since 1.9.0.* `XeroBridge::items()`, the products and services an invoice line can name by `ItemCode`.
+
+```php
+XeroBridge::items()->all();
+XeroBridge::items()->findByCode('WORKSHOP');                         // null when there is none
+XeroBridge::items()->firstOrCreate('WORKSHOP', ['Description' => 'One-day workshop']);   // Name defaults to the code
+XeroBridge::items()->update('WORKSHOP', ['Description' => 'One-day workshop, lunch included']);
+```
+
+An item code is at most 30 characters; a longer one is refused before it is sent.
 
 ---
 

@@ -31,12 +31,27 @@ final class ContactSettings
     /** An individual's ID number is not written to the contact. */
     public const PERSONAL_ID_NONE = 'none';
 
+    /** Ways a buyer's existing contact may be found, tried in the order configured. */
+    public const MATCHERS = ['code', 'email', 'name'];
+
+    /** The contact code is the BRN for a company and a keyed hash of the ID for a person. */
+    public const CODE_ID = 'id';
+
+    /** No contact code is written or looked up. */
+    public const CODE_NONE = 'none';
+
     public const DEFAULTS = [
         'name_clash' => self::CLASH_EMAIL,
         'name_clash_max' => 9,
         'personal_id' => self::PERSONAL_ID_COMPANY_NUMBER,
         'sst_field' => null,
         'address_type' => 'POBOX',
+        'match' => 'code,email',
+        'code' => self::CODE_ID,
+        'fill_blanks' => true,
+        'replace_verified' => true,
+        'replace_others' => false,
+        'group' => null,
     ];
 
     /** The env key behind each setting, for messages and the status command. */
@@ -46,6 +61,12 @@ final class ContactSettings
         'personal_id' => 'XERO_CONTACT_PERSONAL_ID',
         'sst_field' => 'XERO_CONTACT_SST_FIELD',
         'address_type' => 'XERO_CONTACT_ADDRESS_TYPE',
+        'match' => 'XERO_CONTACT_MATCH',
+        'code' => 'XERO_CONTACT_CODE',
+        'fill_blanks' => 'XERO_CONTACT_FILL_BLANKS',
+        'replace_verified' => 'XERO_CONTACT_REPLACE_VERIFIED',
+        'replace_others' => 'XERO_CONTACT_REPLACE_OTHERS',
+        'group' => 'XERO_CONTACT_GROUP',
     ];
 
     /**
@@ -110,6 +131,92 @@ final class ContactSettings
     }
 
     /**
+     * How a buyer's existing contact is looked for, in order: any of code,
+     * email and name. Unknown words are dropped; nothing left means the
+     * default. A name alone matches whoever else shares it, so it is only
+     * used when configured.
+     *
+     * @return list<string>
+     */
+    public function match(): array
+    {
+        $order = $this->readMatch($this->raw['match'] ?? null);
+
+        return $order === [] ? explode(',', self::DEFAULTS['match']) : $order;
+    }
+
+    /** id or none. */
+    public function code(): string
+    {
+        return Setting::choice($this->raw['code'] ?? null, [self::CODE_ID, self::CODE_NONE], self::DEFAULTS['code']);
+    }
+
+    /**
+     * The contact code for these details, or null: the BRN as LHDN writes it
+     * for a company, and for a person a keyed hash of their ID type and
+     * number, so the code finds them again without holding the number.
+     *
+     * Keyed with XERO_CONTACT_CODE_KEY, or a key derived from APP_KEY when
+     * that is not set. Change the key and every person's code changes with
+     * it: they are found by email instead, and get a new code.
+     */
+    public function codeFor(BuyerDetails $buyer): ?string
+    {
+        if ($this->code() === self::CODE_NONE || $buyer->idType === null || trim((string) $buyer->idValue) === '') {
+            return null;
+        }
+
+        $number = $buyer->idType->normalise((string) $buyer->idValue);
+
+        if (! $buyer->idType->isPersonal()) {
+            return mb_substr($number, 0, 50);
+        }
+
+        $key = Setting::string($this->raw['code_key'] ?? null, null)
+            ?? hash_hmac('sha256', 'laravel-xero-bridge contact code', (string) config('app.key'));
+
+        return 'ID-'.substr(hash_hmac('sha256', $buyer->idType->value.':'.$number, $key), 0, 24);
+    }
+
+    /** Fill a contact's empty fields from the buyer's details. */
+    public function fillBlanks(): bool
+    {
+        return Setting::bool($this->raw['fill_blanks'] ?? null, self::DEFAULTS['fill_blanks']);
+    }
+
+    /** Replace a contact's TIN and BRN or ID number when MyInvois has just confirmed the new pair. */
+    public function replaceVerified(): bool
+    {
+        return Setting::bool($this->raw['replace_verified'] ?? null, self::DEFAULTS['replace_verified']);
+    }
+
+    /** Replace the rest (email, phone, address, names) when they differ. Off, a difference is reported. */
+    public function replaceOthers(): bool
+    {
+        return Setting::bool($this->raw['replace_others'] ?? null, self::DEFAULTS['replace_others']);
+    }
+
+    /** The contact group every buyer's contact joins, or null for none. */
+    public function group(): ?string
+    {
+        $group = Setting::string($this->raw['group'] ?? null, null);
+
+        return $group === null || strtolower($group) === 'none' || str_contains($group, '"') ? null : $group;
+    }
+
+    /** @return list<string> */
+    private function readMatch(mixed $value): array
+    {
+        if (! is_string($value)) {
+            return [];
+        }
+
+        $words = array_map(static fn (string $w): string => strtolower(trim($w)), explode(',', $value));
+
+        return array_values(array_unique(array_intersect($words, self::MATCHERS)));
+    }
+
+    /**
      * Each setting as it stands, for the status command and the test
      * console. `state` is `default` when the host set nothing, `set` when its
      * value is in use, and `not_understood` when it set something this
@@ -165,6 +272,46 @@ final class ContactSettings
                 self::DEFAULTS['address_type'],
                 'POBOX or STREET',
             ),
+            'match' => Setting::row(
+                self::ENV['match'],
+                $raw('match'),
+                $this->readMatch($raw('match')) !== [],
+                implode(',', $this->match()),
+                self::DEFAULTS['match'],
+                'code, email and name in the order to try them, separated by commas',
+            ),
+            'code' => Setting::row(
+                self::ENV['code'],
+                $raw('code'),
+                Setting::readsAsChoice($raw('code'), [self::CODE_ID, self::CODE_NONE]),
+                $this->code(),
+                self::DEFAULTS['code'],
+                'id or none',
+            ),
+            'fill_blanks' => $this->boolRow('fill_blanks', $this->fillBlanks()),
+            'replace_verified' => $this->boolRow('replace_verified', $this->replaceVerified()),
+            'replace_others' => $this->boolRow('replace_others', $this->replaceOthers()),
+            'group' => Setting::row(
+                self::ENV['group'],
+                $raw('group'),
+                $this->group() !== null || Setting::readsAsChoice($raw('group'), ['none']),
+                $this->group(),
+                self::DEFAULTS['group'],
+                'a contact group name without double quotes, or none',
+            ),
         ];
+    }
+
+    /** @return array{env: string, value: mixed, default: mixed, state: string, accepts: string} */
+    private function boolRow(string $key, bool $value): array
+    {
+        return Setting::row(
+            self::ENV[$key],
+            $this->raw[$key] ?? null,
+            Setting::readsAsBool($this->raw[$key] ?? null),
+            $value,
+            self::DEFAULTS[$key],
+            'true or false',
+        );
     }
 }

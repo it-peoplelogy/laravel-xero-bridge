@@ -10,8 +10,11 @@ use Illuminate\Support\Collection;
 use Peoplelogy\XeroBridge\Client\XeroHttpClient;
 use Peoplelogy\XeroBridge\Models\XeroConnection;
 use Peoplelogy\XeroBridge\OAuth\TokenManager;
+use Peoplelogy\XeroBridge\Resources\ContactGroups;
 use Peoplelogy\XeroBridge\Resources\Contacts;
+use Peoplelogy\XeroBridge\Resources\CreditNotes;
 use Peoplelogy\XeroBridge\Resources\Invoices;
+use Peoplelogy\XeroBridge\Resources\Items;
 use Peoplelogy\XeroBridge\Resources\Payments;
 use Peoplelogy\XeroBridge\Resources\Settings;
 use Peoplelogy\XeroBridge\Support\ClientRegistry;
@@ -79,6 +82,24 @@ class XeroBridgeManager
         return $this->resource(Contacts::class);
     }
 
+    /** Contact groups: find or make one by name, add and remove members. */
+    public function contactGroups(): ContactGroups
+    {
+        return $this->resource(ContactGroups::class);
+    }
+
+    /** Credit notes: create, allocate to an invoice, approve, void. */
+    public function creditNotes(): CreditNotes
+    {
+        return $this->resource(CreditNotes::class);
+    }
+
+    /** Items: the products and services an invoice line names by ItemCode. */
+    public function items(): Items
+    {
+        return $this->resource(Items::class);
+    }
+
     public function payments(): Payments
     {
         return $this->resource(Payments::class);
@@ -102,6 +123,22 @@ class XeroBridgeManager
     public function connectUrl(?string $key = null): string
     {
         return $this->config->connectUrl($key ?: $this->key());
+    }
+
+    /**
+     * Throws XeroConfigurationException, naming the setting to fix, when a
+     * connect could not start: no client id or secret, no usable redirect URI,
+     * or scopes without offline_access.
+     *
+     * For an app that puts its own screen in front of the connect route. Since
+     * 1.7.3 that route answers a bad setup with the package's own error page
+     * instead of throwing, so an app that wants the message on ITS page asks
+     * here first and hands over to the route only once this passes. Before
+     * 1.9.0 the only way to ask was the internal XeroConfig.
+     */
+    public function assertReadyToConnect(): void
+    {
+        $this->config->assertReadyToConnect();
     }
 
     /**

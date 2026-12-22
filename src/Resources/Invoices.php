@@ -12,6 +12,7 @@ use Peoplelogy\XeroBridge\Exceptions\InvoiceCannotBeVoidedException;
 use Peoplelogy\XeroBridge\Exceptions\UnsafeContactPayloadException;
 use Peoplelogy\XeroBridge\Exceptions\XeroBridgeException;
 use Peoplelogy\XeroBridge\Filters\InvoiceFilter;
+use Peoplelogy\XeroBridge\Resources\Concerns\HasHistory;
 use Peoplelogy\XeroBridge\Support\BatchResult;
 use Peoplelogy\XeroBridge\Support\IdempotencyKey;
 use Peoplelogy\XeroBridge\Support\InvoiceTransitions;
@@ -20,6 +21,18 @@ use Throwable;
 
 class Invoices extends Resource
 {
+    use HasHistory;
+
+    /**
+     * The fields Xero keeps on a line that is sent back to it, for
+     * editLines(). TaxAmount and LineAmount are left out: Xero works them out
+     * again from the rest.
+     */
+    public const LINE_FIELDS = [
+        'LineItemID', 'Description', 'Quantity', 'UnitAmount', 'ItemCode', 'AccountCode',
+        'TaxType', 'DiscountRate', 'DiscountAmount', 'Tracking',
+    ];
+
     /**
      * Set by withContactMutation(), and only ever on the copy it returns.
      *
@@ -292,6 +305,54 @@ class Invoices extends Resource
         );
 
         return $this->unwrapFirst($body) ?? [];
+    }
+
+    /**
+     * Change an invoice's lines without losing what the change does not
+     * mention.
+     *
+     * Xero takes a line sent back to it as the whole line: a field left out is
+     * a field cleared, and the one that goes unnoticed is Tracking, because no
+     * total moves when it disappears. So each existing line is read, cut to
+     * LINE_FIELDS, and handed to $edit, which returns the line to send:
+     *
+     *     XeroBridge::invoices()->editLines($id, fn (array $line) => ['TaxType' => 'SR'] + $line);
+     *
+     * Every line keeps its LineItemID, so this is an update of the same lines,
+     * never the delete-and-recreate that replacingLineItems() opts into.
+     * Return null from $edit to leave a line exactly as it was.
+     *
+     * @param  callable(array<string, mixed>): (array<string, mixed>|null)  $edit
+     * @return array<string, mixed> the invoice as Xero returned it
+     */
+    public function editLines(string $idOrNumber, callable $edit): array
+    {
+        $invoice = $this->find($idOrNumber);
+
+        if ($invoice === null) {
+            throw new XeroBridgeException("Xero returned no invoice for [{$idOrNumber}].");
+        }
+
+        $lines = [];
+
+        foreach ((array) ($invoice['LineItems'] ?? []) as $line) {
+            if (! is_array($line) || trim((string) ($line['LineItemID'] ?? '')) === '') {
+                continue;
+            }
+
+            $kept = array_intersect_key($line, array_flip(self::LINE_FIELDS));
+            $edited = $edit($kept) ?? $kept;
+
+            // The edit may change anything except which line it is.
+            $edited['LineItemID'] = $kept['LineItemID'];
+            $lines[] = $edited;
+        }
+
+        if ($lines === []) {
+            return $invoice;
+        }
+
+        return $this->update((string) ($invoice['InvoiceID'] ?? $idOrNumber), ['LineItems' => $lines]);
     }
 
     /** @return array<string, mixed> */

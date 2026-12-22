@@ -3,8 +3,10 @@ name: run-tests
 # Named branches on push, plus every pull request. The skeleton's version
 # fires on every feature branch, which burns ten jobs a push.
 on:
+  # Pull requests and release tags only, not every merge to main: the release
+  # is what users install, and the PR is where a failure can still be fixed.
   push:
-    branches: [main]
+    tags: ['v*']
   pull_request:
 
 concurrency:

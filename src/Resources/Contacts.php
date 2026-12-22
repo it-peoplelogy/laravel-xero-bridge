@@ -7,12 +7,17 @@ namespace Peoplelogy\XeroBridge\Resources;
 use InvalidArgumentException;
 use Peoplelogy\XeroBridge\Contacts\BuyerDetails;
 use Peoplelogy\XeroBridge\Contacts\ContactSettings;
+use Peoplelogy\XeroBridge\Contacts\ContactSync;
 use Peoplelogy\XeroBridge\Exceptions\XeroBridgeException;
 use Peoplelogy\XeroBridge\Exceptions\XeroValidationException;
+use Peoplelogy\XeroBridge\MyInvois\IdType;
+use Peoplelogy\XeroBridge\Resources\Concerns\HasHistory;
 use Throwable;
 
 class Contacts extends Resource
 {
+    use HasHistory;
+
     protected function endpoint(): string
     {
         return 'Contacts';
@@ -56,6 +61,32 @@ class Contacts extends Resource
 
         return $this->unwrap($this->client->get($this->endpoint(), [
             'where' => sprintf('EmailAddress=="%s"', $email),
+        ]));
+    }
+
+    /**
+     * Exact-match lookup by contact code, Xero's ContactNumber.
+     *
+     * The code is the one identity an app can put on a contact and find it by
+     * again: the name is the buyer's to change and may be shared by two
+     * strangers, the email moves when they change jobs. Xero shows it nowhere
+     * on screen but keeps it unique per organisation, so a match is THE
+     * contact.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByNumber(string $contactNumber): ?array
+    {
+        $contactNumber = trim($contactNumber);
+
+        if ($contactNumber === '') {
+            return null;
+        }
+
+        $this->assertNoQuote($contactNumber, 'contact number');
+
+        return $this->unwrapFirst($this->client->get($this->endpoint(), [
+            'where' => sprintf('ContactNumber=="%s"', $contactNumber),
         ]));
     }
 
@@ -134,7 +165,7 @@ class Contacts extends Resource
      * caller can pass anything and the error message needs to name what they
      * actually sent.
      *
-     * @param  array<string, string>  $lookup  exactly one of EmailAddress or Name
+     * @param  array<string, string>  $lookup  exactly one of ContactNumber, EmailAddress or Name
      * @param  array<string, mixed>  $attributes  merged in when creating
      * @return array<string, mixed>
      */
@@ -142,16 +173,16 @@ class Contacts extends Resource
     {
         if (count($lookup) !== 1) {
             throw new InvalidArgumentException(
-                'firstOrCreate() takes exactly one lookup key, either EmailAddress or Name.'
+                'firstOrCreate() takes exactly one lookup key: ContactNumber, EmailAddress or Name.'
             );
         }
 
         $field = array_key_first($lookup);
         $value = (string) $lookup[$field];
 
-        if (! in_array($field, ['EmailAddress', 'Name'], true)) {
+        if (! in_array($field, ['ContactNumber', 'EmailAddress', 'Name'], true)) {
             throw new InvalidArgumentException(
-                "Contacts can only be looked up by EmailAddress or Name, got [{$field}]."
+                "Contacts can only be looked up by ContactNumber, EmailAddress or Name, got [{$field}]."
             );
         }
 
@@ -264,6 +295,103 @@ class Contacts extends Resource
     }
 
     /**
+     * The buyer's contact, found or made, and brought up to date as far as
+     * the contact rules allow.
+     *
+     * Found in the order XERO_CONTACT_MATCH names (code, then email, by
+     * default). A contact found by email or name that already carries a
+     * DIFFERENT contact code is somebody else -- a colleague who shares an
+     * inbox, a namesake -- and is passed over. Nothing found, a new contact
+     * is made with the buyer's contact code, under createForBuyer()'s name
+     * rules.
+     *
+     * On a contact Xero already has, by default:
+     *   - empty fields are filled (XERO_CONTACT_FILL_BLANKS);
+     *   - the TIN and BRN or ID number are replaced only when $verified says
+     *     MyInvois has just confirmed the buyer's pair (XERO_CONTACT_REPLACE_VERIFIED);
+     *   - anything else that differs is NOT written and comes back as a
+     *     difference for the seller to look at (XERO_CONTACT_REPLACE_OTHERS).
+     * The name is never changed.
+     *
+     * $contactId skips the search: the buyer's contact is already known, as
+     * it is when a retried TIN check finishes a sale.
+     */
+    public function syncForBuyer(
+        BuyerDetails $buyer,
+        bool $verified = false,
+        ?string $contactId = null,
+        ?ContactSettings $settings = null,
+    ): ContactSync {
+        $settings ??= ContactSettings::fromConfig();
+        $code = $settings->codeFor($buyer);
+
+        [$existing, $foundBy] = $contactId !== null
+            ? [$this->find($contactId), 'id']
+            : $this->findForBuyer($buyer, $code, $settings);
+
+        if ($existing === null) {
+            try {
+                $created = $this->createForBuyer(
+                    $code === null ? $buyer : $buyer->with(['ContactNumber' => $code]),
+                    $settings,
+                );
+                $this->joinGroup($created, $settings);
+
+                return new ContactSync($created, true, null);
+            } catch (XeroValidationException $e) {
+                // Xero keeps a contact code unique, so a refusal can mean a
+                // second sync for the same buyer made the contact between our
+                // search and our create. That contact is theirs: bring it up
+                // to date like any other found one.
+                $existing = $code === null ? null : $this->findByNumber($code);
+
+                if ($existing === null) {
+                    throw $e;
+                }
+
+                $foundBy = 'code';
+            }
+        }
+
+        $wanted = $buyer->toContact($settings);
+
+        if ($code !== null) {
+            $wanted['ContactNumber'] = $code;
+        }
+
+        $write = [];
+        $differences = [];
+
+        foreach ($wanted as $field => $value) {
+            $have = self::comparable($field, $existing, $value);
+            $want = self::comparable($field, ['_' => $value], $value, '_');
+
+            if ($want === '' || strcasecmp($have, $want) === 0) {
+                continue;
+            }
+
+            $allowed = match (true) {
+                $have === '' => $settings->fillBlanks(),
+                // A code on file is the contact's identity, never rewritten.
+                $field === 'ContactNumber' => false,
+                in_array($field, ['TaxNumber', 'CompanyNumber'], true) => $verified && $settings->replaceVerified(),
+                default => $settings->replaceOthers(),
+            };
+
+            if ($allowed) {
+                $write[$field] = $value;
+            } elseif ($have !== '') {
+                $differences[$field] = self::maskedPair($field, $have, $want);
+            }
+        }
+
+        $contact = $write === [] ? $existing : ($this->update((string) $existing['ContactID'], $write) ?: $existing);
+        $this->joinGroup($contact, $settings);
+
+        return new ContactSync($contact, false, $foundBy, array_keys($write), $differences);
+    }
+
+    /**
      * The contact with this buyer's email, or a new one for them.
      *
      * Found by EMAIL ONLY, never by name: the contact holding a name may be a
@@ -369,6 +497,157 @@ class Contacts extends Resource
         return $gaps;
     }
 
+    /**
+     * The first contact the match order finds that can be this buyer.
+     *
+     * A contact found by email or name that carries a contact code other than
+     * the buyer's is someone else: a colleague on a shared inbox, a namesake.
+     * It is passed over, and the search goes on. With no code for the buyer
+     * (no ID given, or XERO_CONTACT_CODE=none) there is nothing to tell them
+     * apart by, and the first is taken, as findOrCreateForBuyer() does.
+     *
+     * An email or name with a double quote cannot be put in a Xero filter, so
+     * that way of matching is skipped rather than the sale failing.
+     *
+     * @phpstan-impure
+     *
+     * @return array{0: array<string, mixed>|null, 1: string|null}
+     */
+    private function findForBuyer(BuyerDetails $buyer, ?string $code, ContactSettings $settings): array
+    {
+        $email = trim((string) $buyer->email);
+
+        foreach ($settings->match() as $by) {
+            $candidates = match ($by) {
+                'code' => $code === null ? [] : array_filter([$this->findByNumber($code)]),
+                'email' => $email === '' || str_contains($email, '"') ? [] : $this->findAllByEmail($email),
+                default => str_contains($buyer->name, '"') ? [] : $this->findAllByName($buyer->name),
+            };
+
+            foreach ($candidates as $contact) {
+                $theirs = trim((string) ($contact['ContactNumber'] ?? ''));
+
+                if ($by === 'code' || $code === null || $theirs === '' || strcasecmp($theirs, $code) === 0) {
+                    return [$contact, $by];
+                }
+            }
+        }
+
+        return [null, null];
+    }
+
+    /**
+     * A field's value as text that two sources can be compared on: trimmed,
+     * single-spaced, and for a phone its digits only, so "012-345 6789" and
+     * "0123456789" are the same number. Phones and Addresses are read from
+     * the entry of the type being written, as blanksIn() does. Empty means
+     * the source has nothing for it.
+     *
+     * @param  array<string, mixed>  $source  a contact, or ['_' => the value]
+     */
+    private static function comparable(string $field, array $source, mixed $value, ?string $key = null): string
+    {
+        $held = $source[$key ?? $field] ?? null;
+
+        if ($field === 'Phones' || $field === 'Addresses') {
+            $type = (string) ($value[0][$field === 'Phones' ? 'PhoneType' : 'AddressType'] ?? '');
+            $entry = [];
+
+            foreach (is_array($held) ? $held : [] as $row) {
+                if (is_array($row) && strcasecmp((string) ($row[$field === 'Phones' ? 'PhoneType' : 'AddressType'] ?? ''), $type) === 0) {
+                    $entry = $row;
+
+                    break;
+                }
+            }
+
+            if ($field === 'Phones') {
+                $number = ($entry['PhoneCountryCode'] ?? '').($entry['PhoneAreaCode'] ?? '').($entry['PhoneNumber'] ?? '');
+
+                return (string) preg_replace('/\D+/', '', (string) $number);
+            }
+
+            $parts = [];
+
+            foreach (['AddressLine1', 'AddressLine2', 'AddressLine3', 'AddressLine4', 'City', 'Region', 'PostalCode', 'Country'] as $part) {
+                $parts[] = trim((string) ($entry[$part] ?? ''));
+            }
+
+            return self::singleSpaced(implode(', ', array_filter($parts, static fn (string $p): bool => $p !== '')));
+        }
+
+        if (is_scalar($held)) {
+            return self::singleSpaced((string) $held);
+        }
+
+        return $held === null || $held === [] ? '' : (string) json_encode($held);
+    }
+
+    /**
+     * [on file, given] for a difference. A personal ID number -- NRIC,
+     * passport or army number in CompanyNumber -- and an individual's TIN are
+     * masked on both sides, because a difference is meant to be shown to
+     * someone.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private static function maskedPair(string $field, string $have, string $want): array
+    {
+        $mask = static function (string $value) use ($field): string {
+            $personal = match ($field) {
+                'CompanyNumber' => preg_match('/^(NRIC|PASSPORT|ARMY)/i', $value) === 1,
+                // An individual's TIN starts IG; a company's does not.
+                'TaxNumber' => stripos($value, 'IG') === 0,
+                default => false,
+            };
+
+            return $personal ? IdType::mask($value) : $value;
+        };
+
+        return [$mask($have), $mask($want)];
+    }
+
+    /**
+     * Put the contact in the XERO_CONTACT_GROUP group, made if Xero has none.
+     *
+     * Skipped when the contact already shows it as one of its groups. Never
+     * fatal: the contact is right whether or not it is grouped, so a failure
+     * here -- a missing scope, say -- is reported and the sync goes on.
+     *
+     * @param  array<string, mixed>  $contact
+     */
+    private function joinGroup(array $contact, ContactSettings $settings): void
+    {
+        $group = $settings->group();
+        $contactId = trim((string) ($contact['ContactID'] ?? ''));
+
+        if ($group === null || $contactId === '') {
+            return;
+        }
+
+        foreach (is_array($contact['ContactGroups'] ?? null) ? $contact['ContactGroups'] : [] as $member) {
+            if (is_array($member) && strcasecmp(trim((string) ($member['Name'] ?? '')), $group) === 0) {
+                return;
+            }
+        }
+
+        try {
+            $groups = new ContactGroups($this->client, $this->defaults, $this->connectionKey);
+            $groupId = (string) ($groups->findOrCreate($group)['ContactGroupID'] ?? '');
+
+            if ($groupId !== '') {
+                $groups->addContacts($groupId, [$contactId]);
+            }
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private static function singleSpaced(string $value): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', $value));
+    }
+
     private static function firstOfType(mixed $rows, string $key, string $type, string $field): string
     {
         foreach (is_array($rows) ? $rows : [] as $row) {
@@ -391,9 +670,11 @@ class Contacts extends Resource
      */
     private function lookup(string $field, string $value): ?array
     {
-        return $field === 'EmailAddress'
-            ? $this->findByEmail($value)
-            : ($this->findAllByName($value)[0] ?? null);
+        return match ($field) {
+            'ContactNumber' => $this->findByNumber($value),
+            'EmailAddress' => $this->findByEmail($value),
+            default => $this->findAllByName($value)[0] ?? null,
+        };
     }
 
     private function assertValidName(mixed $name): void

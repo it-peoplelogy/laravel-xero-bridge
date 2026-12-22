@@ -28,6 +28,7 @@ $due = XeroDate::from($invoice, 'DueDate');   // ?CarbonImmutable, prefers DueDa
 - [The two safety guards](#the-two-safety-guards)
 - [Status transitions](#status-transitions)
 - [Methods](#methods)
+- [Credit notes](#credit-notes)
 - [BatchResult](#batchresult)
 - [Idempotency keys](#idempotency-keys)
 - [InvoiceFilter](#invoicefilter)
@@ -1197,6 +1198,87 @@ XeroBridge::invoices()->replacingLineItems()->update('22222222-2222-2222-2222-22
   `LineItemID` still throws `InvalidInvoicePayloadException`, with nothing sent.
 - A copy kept in a variable stays opted in for every `update()` made through it. See
   [The two safety guards](#the-two-safety-guards).
+
+### editLines()
+
+*Since 1.9.0.* Change an invoice's lines without losing what the change does not mention.
+
+```php
+public function editLines(string $idOrNumber, callable $edit): array
+```
+
+**Request**
+
+```php
+// Put every line on the SR tax type, leaving everything else as it was.
+XeroBridge::invoices()->editLines('INV-01514', fn (array $line) => ['TaxType' => 'SR'] + $line);
+
+// Change one line only: null leaves a line exactly as it was.
+XeroBridge::invoices()->editLines($id, fn (array $line) => $line['ItemCode'] === 'VENUE'
+    ? ['AccountCode' => '210'] + $line
+    : null);
+```
+
+**Notes / gotchas**
+
+- Xero takes a line sent back to it as the whole line: a field left out is a field cleared. The one that
+  goes unnoticed is `Tracking`, because no total moves when it disappears. So each existing line is read,
+  cut to `Invoices::LINE_FIELDS` (`LineItemID`, `Description`, `Quantity`, `UnitAmount`, `ItemCode`,
+  `AccountCode`, `TaxType`, `DiscountRate`, `DiscountAmount`, `Tracking`) and handed to your callback.
+- Every line keeps its `LineItemID`, so this is an update of the same lines, never the
+  delete-and-recreate `replacingLineItems()` opts into.
+- Put your change on the **left** of `+`: PHP's array union keeps the left operand's keys.
+- The invoice must be in a status Xero lets you edit: `DRAFT`, `SUBMITTED`, or `AUTHORISED` with no
+  payments.
+
+### history() and addNote()
+
+*Since 1.9.0.* An invoice's History and notes, the same two methods contacts and credit notes have.
+
+```php
+XeroBridge::invoices()->addNote($invoiceId, 'Held until the buyer\'s TIN is confirmed');
+XeroBridge::invoices()->history($invoiceId);    // [['Changes' => 'Note', 'Details' => '…', 'User' => '…', 'DateUTC' => …], …]
+```
+
+`addNote()` trims the note, refuses an empty one, and cuts one over Xero's 2,500 characters with `…`
+rather than having Xero refuse it.
+
+---
+
+## Credit notes
+
+*Since 1.9.0.* `XeroBridge::creditNotes()`, for refunds and corrections against a sale or a bill.
+
+```php
+use Peoplelogy\XeroBridge\Resources\CreditNotes;
+
+$credits = XeroBridge::creditNotes();
+
+$note = $credits->for($refund)->create([
+    'Type' => CreditNotes::SALES,              // ACCRECCREDIT, the default; PURCHASES is ACCPAYCREDIT
+    'Contact' => ['ContactID' => $contactId],
+    'Status' => 'AUTHORISED',
+    'LineItems' => [['Description' => 'Refund: one seat', 'Quantity' => 1, 'UnitAmount' => 500, 'AccountCode' => '200']],
+]);
+
+$credits->allocate($note['CreditNoteID'], $invoiceId, 500);       // set it against an invoice; date defaults to today
+$credits->find('CN-0042');                                        // by number or CreditNoteID
+$credits->forContact($contactId);                                 // newest first
+$credits->list(['where' => 'Status=="AUTHORISED"']);
+$credits->authorise($id);
+$credits->void($id);
+$credits->delete($id);                                            // DRAFT or SUBMITTED
+```
+
+- `Type` defaults to `CreditNotes::SALES`, the credit note a seller issues; anything other than the two
+  constants is refused before it is sent. A `Contact` is required.
+- A create carries an Idempotency-Key, and with the [write ledger](09-persistence.md) on, a second
+  `for($refund)->create()` for the same record is refused with the id already created, as an invoice's
+  is. Missing account code, tax type and currency are **not** filled from the connection defaults: a
+  credit note states its own.
+- An allocation needs the credit note approved, and an amount no more than what is left on either;
+  Xero refuses otherwise and says which.
+- `history()` and `addNote()` work as on invoices.
 
 ---
 
