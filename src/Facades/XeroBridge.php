@@ -14,6 +14,7 @@ use Peoplelogy\XeroBridge\XeroBridgeManager;
  * @method static \Peoplelogy\XeroBridge\OAuth\TokenManager tokens()
  * @method static \Illuminate\Support\Collection connections()
  * @method static string connectUrl(?string $key = null)
+ * @method static void assertReadyToConnect()
  * @method static array request(string $method, string $uri, array $payload = [], array $headers = [])
  * @method static \Illuminate\Http\Client\Response raw(string $method, string $uri, array $payload = [], array $headers = [])
  * @method static \Peoplelogy\XeroBridge\Support\ConnectionDefaults defaults()

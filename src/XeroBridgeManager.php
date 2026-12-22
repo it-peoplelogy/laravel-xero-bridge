@@ -105,6 +105,22 @@ class XeroBridgeManager
     }
 
     /**
+     * Throws XeroConfigurationException, naming the setting to fix, when a
+     * connect could not start: no client id or secret, no usable redirect URI,
+     * or scopes without offline_access.
+     *
+     * For an app that puts its own screen in front of the connect route. Since
+     * 1.7.3 that route answers a bad setup with the package's own error page
+     * instead of throwing, so an app that wants the message on ITS page asks
+     * here first and hands over to the route only once this passes. Before
+     * 1.9.0 the only way to ask was the internal XeroConfig.
+     */
+    public function assertReadyToConnect(): void
+    {
+        $this->config->assertReadyToConnect();
+    }
+
+    /**
      * Any endpoint the package has not wrapped yet.
      *
      * @param  array<mixed>  $payload
