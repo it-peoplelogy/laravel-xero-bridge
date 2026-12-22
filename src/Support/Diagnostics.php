@@ -134,6 +134,7 @@ final class Diagnostics
         'create_xero_api_calls_table' => 'xero-bridge.capture.table',
         'create_myinvois_validations_table' => 'myinvois.audit.table',
         'create_myinvois_validation_history_table' => 'myinvois.history.table',
+        'create_einvoice_choices_table' => 'myinvois.einvoice.table',
     ];
 
     public function __construct(

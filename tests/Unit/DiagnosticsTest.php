@@ -896,7 +896,8 @@ it('holds the same columns as each migration it checks against', function (strin
 it('checks every Xero table the package ships a migration for', function () {
     $shipped = collect(File::files(__DIR__.'/../../database/migrations'))
         ->map(fn (SplFileInfo $file): string => Str::before($file->getFilename(), '.php.stub'))
-        ->reject(fn (string $name): bool => str_contains($name, 'myinvois'))
+        // MyInvois's own tables (configured under myinvois.*) are not Xero's.
+        ->reject(fn (string $name): bool => str_starts_with(Diagnostics::MIGRATIONS[$name] ?? '', 'myinvois.'))
         ->sort()
         ->values()
         ->all();

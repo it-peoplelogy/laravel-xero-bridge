@@ -64,6 +64,45 @@ final class BuyerAddress
         return new self(self::lines(preg_split('/\R/u', (string) $address) ?: []));
     }
 
+    /**
+     * As stored, for fromArray() to read back.
+     *
+     * @return array{lines: list<string>, city: ?string, region: ?string, postcode: ?string, country: ?string}
+     */
+    public function toArray(): array
+    {
+        return [
+            'lines' => $this->lines,
+            'city' => $this->city,
+            'region' => $this->region,
+            'postcode' => $this->postcode,
+            'country' => $this->country,
+        ];
+    }
+
+    /**
+     * What toArray() wrote. Read through fields(), so a stored address is
+     * cleaned by the same rules as a typed one.
+     *
+     * @param  array<string, mixed>  $stored
+     */
+    public static function fromArray(array $stored): self
+    {
+        $lines = array_values(array_map('strval', array_filter((array) ($stored['lines'] ?? []), 'is_scalar')));
+        $text = static fn (mixed $value): ?string => is_scalar($value) ? (string) $value : null;
+
+        return self::fields(
+            $lines[0] ?? null,
+            $lines[1] ?? null,
+            $lines[2] ?? null,
+            $lines[3] ?? null,
+            $text($stored['city'] ?? null),
+            $text($stored['region'] ?? null),
+            $text($stored['postcode'] ?? null),
+            $text($stored['country'] ?? null),
+        );
+    }
+
     /** Nothing at all was given. */
     public function isEmpty(): bool
     {

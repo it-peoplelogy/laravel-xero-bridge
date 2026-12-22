@@ -59,6 +59,10 @@ function migrationStubCases(): array
             'create_myinvois_validation_history_table.php.stub', 'myinvois_validation_history',
             'MYINVOIS_HISTORY_TABLE', 'myinvois.history.table',
         ],
+        'einvoice_choices' => [
+            'create_einvoice_choices_table.php.stub', 'einvoice_choices',
+            'EINVOICE_TABLE', 'myinvois.einvoice.table',
+        ],
     ];
 }
 

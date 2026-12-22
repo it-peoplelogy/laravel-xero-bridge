@@ -15,6 +15,7 @@ use Peoplelogy\XeroBridge\Client\RetryPolicy;
 use Peoplelogy\XeroBridge\Commands\InstallCommand;
 use Peoplelogy\XeroBridge\Commands\PruneCommand;
 use Peoplelogy\XeroBridge\Commands\RefreshTokensCommand;
+use Peoplelogy\XeroBridge\Commands\RetryTinChecksCommand;
 use Peoplelogy\XeroBridge\Commands\StatusCommand;
 use Peoplelogy\XeroBridge\Contracts\ConnectionRepository;
 use Peoplelogy\XeroBridge\Http\Middleware\EnsureConsoleEnabled;
@@ -50,6 +51,9 @@ class XeroBridgeServiceProvider extends PackageServiceProvider
             // views are the test console and the connect-error page; neither
             // needs publishing to work.
             ->hasViews()
+            // Namespace `xero-bridge::` too: the e-invoice enquiry line, in
+            // English, Malay and Chinese, each republishable to reword.
+            ->hasTranslations()
             // Each ships as a .php.stub and is published deliberately. A
             // consumer who upgrades and never runs vendor:publish gets no new
             // tables and no behaviour change -- TableGuard keeps the recorders
@@ -63,6 +67,7 @@ class XeroBridgeServiceProvider extends PackageServiceProvider
                 StatusCommand::class,
                 RefreshTokensCommand::class,
                 PruneCommand::class,
+                RetryTinChecksCommand::class,
             ]);
     }
 
@@ -393,6 +398,10 @@ class XeroBridgeServiceProvider extends PackageServiceProvider
                     __DIR__.'/../database/migrations/create_myinvois_validation_history_table.php.stub' => $this->generateMigrationName(
                         'create_myinvois_validation_history_table',
                         now()->addSeconds(2),
+                    ),
+                    __DIR__.'/../database/migrations/create_einvoice_choices_table.php.stub' => $this->generateMigrationName(
+                        'create_einvoice_choices_table',
+                        now()->addSeconds(3),
                     ),
                 ],
                 'myinvois-migrations',
