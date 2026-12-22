@@ -620,6 +620,26 @@ XERO_CONTACT_PERSONAL_ID=company_number
 XERO_CONTACT_SST_FIELD=none
 # POBOX (the postal address, which Xero prints on invoices) or STREET.
 XERO_CONTACT_ADDRESS_TYPE=POBOX
+# syncForBuyer() only (since 1.9.0). How a buyer's existing contact is found,
+# in order: code, email, name. A name alone matches namesakes, so it is not in
+# the default.
+XERO_CONTACT_MATCH=code,email
+# The contact code each buyer gets: id (a company's BRN; a keyed hash of a
+# person's ID type and number, never the number) or none.
+XERO_CONTACT_CODE=id
+# The key for a person's code. Empty uses one derived from APP_KEY; changing
+# either gives every person a new code, and they are found by email instead.
+XERO_CONTACT_CODE_KEY=
+# On a contact Xero already has: fill its empty fields...
+XERO_CONTACT_FILL_BLANKS=true
+# ...replace its TIN and BRN or ID number when MyInvois has just confirmed them...
+XERO_CONTACT_REPLACE_VERIFIED=true
+# ...and replace the rest (email, phone, address) when it differs. Off, each
+# difference is reported back instead of written.
+XERO_CONTACT_REPLACE_OTHERS=false
+# A contact group every buyer's contact joins, made if Xero has none. Empty or
+# none: no group.
+XERO_CONTACT_GROUP=
 
 # --- MyInvois TIN validation (Malaysia) -------------------------------------
 # Verifies a buyer's TIN against LHDN before you write it onto a Xero contact.
@@ -655,6 +675,38 @@ MYINVOIS_CHECK_GENERAL_TINS=false
 # Days a "yes" is reused instead of asking again; needs MYINVOIS_AUDIT=true.
 MYINVOIS_REUSE_VERDICT_DAYS=0
 
+# --- E-invoice requests, before payment (since 1.9.0) -----------------------
+# EInvoice::choose() and the TIN retry. Every line here is the default, so all
+# of them can be left out; myinvois:status shows what is in use.
+# When a buyer's chance to ask ends: month_end (of the sale's calendar month),
+# hours (EINVOICE_WINDOW_HOURS after the sale) or earlier (whichever is first).
+EINVOICE_WINDOW=month_end
+EINVOICE_WINDOW_HOURS=24
+EINVOICE_TIMEZONE=Asia/Kuala_Lumpur
+# Whether a buyer who said no before paying may still ask afterwards. Off, an
+# app hides every after-payment "Request e-invoice" button and line.
+EINVOICE_REQUEST_AFTER_PAYMENT=false
+# The address on return pages and receipts for payment enquiries and late
+# requests. Empty shows no line.
+EINVOICE_ENQUIRY_EMAIL=
+# LHDN out of reach while the buyer checks their TIN: let them pay anyway...
+EINVOICE_PROCEED_WHEN_UNAVAILABLE=true
+# ...raise the invoice as Awaiting Approval until the TIN passes...
+EINVOICE_HOLD_UNVERIFIED=true
+# ...and approve it as soon as the retry gets a yes.
+EINVOICE_APPROVE_WHEN_VERIFIED=true
+# Minutes between retries, 5 to 1440. Schedule myinvois:retry-tin-checks at
+# least this often; the retry stops when the buyer's window closes.
+EINVOICE_RETRY_EVERY_MINUTES=15
+# Who is told when a retry is refused or given up, or a contact holds other
+# details. Comma-separated; empty emails no one (the events fire either way).
+EINVOICE_FINANCE_EMAIL=
+# LHDN classification codes: a map only, nothing is written to Xero from it.
+EINVOICE_CLASSIFICATION_DEFAULT=022
+EINVOICE_CLASSIFICATION_CONSOLIDATED=004
+# Item code=code pairs, e.g. WORKSHOP=010,BOOK=022. Empty: the default for all.
+EINVOICE_CLASSIFICATION_ITEMS=
+
 # --- API call capture -------------------------------------------------------
 # Records every Xero and LHDN request and response into xero_api_calls, for
 # YOUR dashboard to read. Bank details and credentials are removed before the
@@ -679,6 +731,20 @@ Xero returns them to your callback. The package exchanges the code, reads the te
 connection with both tokens **encrypted at rest**, and fires `XeroConnected`. Its `$actor` names the user
 who was signed in at the time, as an `id`, a `type` and a `guard` — or is `null` when it cannot say, as
 when nobody was.
+
+A setup that cannot connect — no client id or secret, a redirect URI Xero will refuse, scopes without
+`offline_access` — gets the package's own error page from `/xero/connect`. To show the problem on **your**
+page instead, ask first (since 1.9.0) and send the administrator on only once it passes:
+
+```php
+try {
+    XeroBridge::assertReadyToConnect();
+} catch (\Peoplelogy\XeroBridge\Exceptions\XeroConfigurationException $e) {
+    return back()->withErrors(['xero' => $e->getMessage()]);   // names the setting to fix
+}
+
+return redirect('/xero/connect');
+```
 
 ### Who can connect
 
@@ -877,6 +943,43 @@ $check->retryable();  // LHDN down or rate-limited: accept the form and check ag
 ```
 
 See [`check()`](docs/08-myinvois-tin-validation.md#check-the-answer-for-a-form).
+
+### E-invoice requests, before payment (since 1.9.0)
+
+The buyer says whether they want an e-invoice **before they pay**. A yes is checked with LHDN there and
+then, and recorded with their details (encrypted) in one row per sale; a no is recorded too, so you can
+show they were asked.
+
+```php
+use Peoplelogy\XeroBridge\EInvoice\Facades\EInvoice;
+
+$choice = EInvoice::choose($order, $buyer, 'company');     // or EInvoice::decline($order)
+
+if (! $choice->canPay()) {
+    // LHDN refused the TIN: show $choice->tin_reason beside the field
+}
+
+$sync = EInvoice::syncContact($choice);                     // the buyer's Xero contact, before the invoice
+
+// once paid or invoiced:
+EInvoice::saleMade($order, now(), $invoiceId, $sync->contactId(), held: $choice->shouldHoldInvoice());
+```
+
+When LHDN cannot be reached, the buyer pays anyway, the invoice is raised as Awaiting Approval, and
+`myinvois:retry-tin-checks` asks again every 15 minutes until LHDN answers or the buyer's window closes
+(the end of the sale's calendar month by default). A yes puts the checked TIN on the contact and approves
+the invoice. `EInvoice::enquiryLine()` gives the "write to us" sentence for return pages and receipts, in
+English, Malay or Chinese. Everything is a setting with a default, and `myinvois:status` shows them.
+
+```bash
+php artisan vendor:publish --tag=myinvois-migrations && php artisan migrate   # the einvoice_choices table
+```
+
+```php
+Schedule::command('myinvois:retry-tin-checks')->everyFifteenMinutes()->withoutOverlapping()->onOneServer();
+```
+
+See [E-invoice requests](docs/11-einvoice-requests.md).
 
 ### Turning it on
 
@@ -1078,6 +1181,35 @@ contact already holds — maybe a different person — `createForBuyer()` tries 
 `Name (2)`, `Name (3)`…, rather than using that other contact. Every setting behind this has a default;
 see [Buyer details](docs/03-contacts-payments-settings.md#buyer-details-createforbuyer-updateforbuyer-findorcreateforbuyer).
 
+**The same buyer again** (since 1.9.0): `syncForBuyer()` finds their contact, or makes one, and brings it
+up to date only as far as the contact rules allow.
+
+```php
+$sync = XeroBridge::contacts()->syncForBuyer($buyer, verified: $check->status === 'valid');
+
+$sync->contactId();     // raise the invoice to this
+$sync->created;         // a new contact, or one Xero already had
+$sync->written;         // the fields written to an existing contact
+$sync->differences;     // what the buyer gave that the contact holds otherwise, not written
+```
+
+Each buyer gets a **contact code** (Xero's `ContactNumber`): a company's BRN, or for a person a keyed hash
+of their ID type and number, never the number. The contact is found by that code, then by email
+(`XERO_CONTACT_MATCH`), and a contact found by email that carries someone else's code — a colleague on a
+shared inbox — is passed over. On a contact Xero already has, empty fields are filled, the TIN and ID
+number are replaced only when MyInvois has just confirmed them, the rest is reported rather than
+overwritten, and the name is never changed. See
+[Keeping a buyer's contact up to date](docs/03-contacts-payments-settings.md#keeping-a-buyers-contact-up-to-date-syncforbuyer).
+
+Also since 1.9.0:
+
+```php
+XeroBridge::contacts()->findByNumber($code);               // by contact code, Xero's ContactNumber
+XeroBridge::contacts()->addNote($contactId, 'Called about the TIN');   // its History and notes
+XeroBridge::contactGroups()->findOrCreate('Online buyers');
+XeroBridge::contactGroups()->addContacts($groupId, [$contactId]);
+```
+
 ### Invoices
 
 ```php
@@ -1136,6 +1268,47 @@ Both opt-ins return a **copy** of the resource with that guard relaxed, the way 
 scoped clone. The opt-in covers the calls made through that copy and nothing else, so on a line of its
 own it does nothing: the guard still refuses the payload, and nothing is sent.
 
+To change the lines you have rather than replace them, use `editLines()` (since 1.9.0). Each line is read
+back with its `LineItemID`, cut to the fields a line takes, and handed to your callback; a field you do not
+mention, `Tracking` included, is sent back as it was:
+
+```php
+XeroBridge::invoices()->editLines($id, fn (array $line) => ['TaxType' => 'SR'] + $line);
+```
+
+`addNote($id, $text)` and `history($id)` write and read an invoice's History and notes, as they do for
+contacts and credit notes.
+
+### Credit notes
+
+Since 1.9.0:
+
+```php
+use Peoplelogy\XeroBridge\Resources\CreditNotes;
+
+$note = XeroBridge::creditNotes()->create([
+    'Type' => CreditNotes::SALES,             // ACCRECCREDIT, the default; PURCHASES for a bill
+    'Contact' => ['ContactID' => $contactId],
+    'Status' => 'AUTHORISED',
+    'LineItems' => [[ 'Description' => 'Refund: one seat', 'Quantity' => 1, 'UnitAmount' => 500 ]],
+]);
+
+XeroBridge::creditNotes()->allocate($note['CreditNoteID'], $invoiceId, 500);   // set it against an invoice
+XeroBridge::creditNotes()->forContact($contactId);
+XeroBridge::creditNotes()->void($id);
+```
+
+With the [write ledger](docs/09-persistence.md) on, `creditNotes()->for($refund)->create(...)` is refused
+as a duplicate the second time, exactly as an invoice is.
+
+### Items and tracking
+
+```php
+XeroBridge::items()->firstOrCreate('WORKSHOP', ['Description' => 'One-day workshop']);
+XeroBridge::items()->findByCode('WORKSHOP');
+XeroBridge::settings()->trackingCategories();     // with their options; archived ones on request
+```
+
 ### Filtering
 
 ```php
@@ -1174,7 +1347,7 @@ The account must be of type `BANK` or have "enable payments to this account" swi
 ### Anything else
 
 ```php
-XeroBridge::request('GET', 'CreditNotes', [], ['If-Modified-Since' => '2026-01-01T00:00:00']);
+XeroBridge::request('GET', 'Quotes', [], ['If-Modified-Since' => '2026-01-01T00:00:00']);
 XeroBridge::raw('GET', 'Reports/BalanceSheet');   // the raw Response
 ```
 
@@ -1399,7 +1572,12 @@ Beyond those, the classes and members these docs tell you to use directly are pu
   and `MyInvois\MyInvoisAudit` — `forgetOwner()`, `forgetSubject()` and `CURRENT_RULES_VERSION`;
 - since 1.8.0, `Contacts\BuyerDetails`, `Contacts\BuyerAddress` and `Contacts\ContactSettings`, and
   `MyInvois\TinCheck` with its status and reason constants, `MyInvois\TinChecker` and
-  `MyInvois\TinCheckerSettings`.
+  `MyInvois\TinCheckerSettings`;
+- since 1.9.0, `Contacts\ContactSync`, `MyInvois\IdType::display()` and `mask()`, the `Resources\CreditNotes`
+  type constants, and the e-invoice module: `EInvoice\Facades\EInvoice`, `EInvoice\EInvoice`,
+  `EInvoice\Models\EInvoiceChoice` with its constants and `dueForRetry()` scope, `EInvoice\EInvoiceWindow`,
+  `EInvoice\EInvoiceSettings` and `EInvoice\Classification`, and the `EInvoiceTinVerified`,
+  `EInvoiceTinRefused` and `EInvoiceTinGaveUp` events.
 
 Adding a Laravel major is a minor release; dropping one is a major.
 

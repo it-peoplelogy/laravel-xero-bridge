@@ -15,6 +15,11 @@ identifier in HASiL's records?
 - [Every setting](#every-setting)
 - [Troubleshooting](#troubleshooting)
 
+Asking a buyer for their TIN **before payment**, with a retry when LHDN cannot be reached and the held
+invoice approved once it answers, is built on `check()` as a module of its own since 1.9.0:
+[E-invoice requests](11-einvoice-requests.md). `php artisan myinvois:status` shows every setting on both
+pages.
+
 ---
 
 ## Why it is in this package

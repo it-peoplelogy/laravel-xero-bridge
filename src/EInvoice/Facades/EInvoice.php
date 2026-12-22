@@ -15,6 +15,7 @@ use Peoplelogy\XeroBridge\EInvoice\EInvoice as EInvoiceService;
  * @method static \Peoplelogy\XeroBridge\Contacts\ContactSync syncContact(\Peoplelogy\XeroBridge\EInvoice\Models\EInvoiceChoice $choice, ?\Peoplelogy\XeroBridge\Contacts\ContactSettings $settings = null)
  * @method static bool acceptsLateRequest(\Illuminate\Database\Eloquent\Model $sale, ?\DateTimeInterface $now = null)
  * @method static string|null enquiryLine(?string $locale = null)
+ * @method static string classificationFor(?string $itemCode)
  * @method static string retry(\Peoplelogy\XeroBridge\EInvoice\Models\EInvoiceChoice $choice, bool $dryRun = false)
  *
  * @see EInvoiceService

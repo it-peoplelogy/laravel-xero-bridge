@@ -234,6 +234,17 @@ class EInvoice
     }
 
     /**
+     * LHDN's classification code for a line with this item code, from the
+     * map in the `classification` settings; the default (022, Others) for
+     * an item not in it or a line with no item. For the monthly consolidated
+     * e-invoice, Classification::fromConfig()->consolidated().
+     */
+    public function classificationFor(?string $itemCode): string
+    {
+        return Classification::fromConfig()->forItem($itemCode);
+    }
+
+    /**
      * One retry of one choice. Returns what happened, in a word:
      * verified, refused, gave_up, waiting or skipped.
      */

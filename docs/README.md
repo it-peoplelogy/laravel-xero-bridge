@@ -10,12 +10,13 @@ The [project README](../README.md) is the overview; these pages are the detail.
 | [2. Invoices](02-invoices.md) | Every method on `invoices()`, the `InvoiceFilter` builder, connection defaults, the safety guards, paging |
 | [3. Contacts, payments and settings](03-contacts-payments-settings.md) | `contacts()`, `payments()`, `settings()` — find-or-create, applying payments, discovering account codes and tax rates |
 | [4. Webhooks and events](04-webhooks-and-events.md) | The webhook endpoint, signature verification, and the seven events the package dispatches |
-| [5. Commands, errors and token lifecycle](05-commands-and-errors.md) | The four Artisan commands, scheduling token refresh, the exception hierarchy, rate limits |
+| [5. Commands, errors and token lifecycle](05-commands-and-errors.md) | The six Artisan commands, scheduling token refresh, the exception hierarchy, rate limits |
 | [6. Recipes](06-recipes.md) | Complete worked examples, including queued invoice creation and the payment-time buyer-details flow |
 | [7. The test console](07-test-console.md) | The page at `/xero/console` that ships with the package, off until you switch it on — turning it on and off, who can reach it, the write guard, and every action |
 | [8. MyInvois TIN validation](08-myinvois-tin-validation.md) | Optional, off by default: validating a Malaysian taxpayer's TIN against LHDN's MyInvois API |
 | [9. Persistence](09-persistence.md) | Optional, off by default: duplicate protection for writes, durable webhook replay dedupe, the MyInvois verdict record and its check history |
 | [10. API call capture](10-api-capture.md) | Optional, off by default: every Xero and LHDN request and response recorded into a table your own dashboard can read, with bank details and credentials removed before the insert |
+| [11. E-invoice requests](11-einvoice-requests.md) | Since 1.9.0, optional: the buyer's e-invoice answer before payment, the TIN check and its retry when LHDN cannot be reached, the request window, the buyer's contact, the enquiry line, classification codes |
 
 Alongside them, guides written to be **circulated** rather than browsed, in
 [`usage_docs/`](usage_docs/). Each is built as `.html` and `.pdf` too, for people who will not clone

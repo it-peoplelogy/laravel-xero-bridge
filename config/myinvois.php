@@ -351,11 +351,30 @@ return [
         'retry_every_minutes' => env('EINVOICE_RETRY_EVERY_MINUTES'),
 
         /*
-        | Who is emailed when a check is given up at the end of the window,
-        | or refused on a retry. Comma-separated. Empty sends nothing; the
-        | events fire either way. Default: empty.
+        | Who is emailed when a check is given up at the end of the window or
+        | refused on a retry, when a passed TIN could not be put on the
+        | contact, and when a buyer's contact holds details the contact rules
+        | did not let the package replace. Comma-separated. Empty sends
+        | nothing; the events fire either way. Default: empty.
         */
         'finance_email' => env('EINVOICE_FINANCE_EMAIL'),
+
+        /*
+        | LHDN's classification code for each line, three digits as its code
+        | list numbers them. A map only, for now: how the code reaches the
+        | e-invoice depends on the app that submits it, so the package writes
+        | nothing to Xero from it. Read with EInvoice::classificationFor().
+        |
+        |   default       any item not in the map. Default: 022 (Others).
+        |   consolidated  the monthly consolidated e-invoice. Default: 004.
+        |   items         item code => code: an array here, or in the env as
+        |                 "WORKSHOP=010,BOOK=022". Default: none.
+        */
+        'classification' => [
+            'default' => env('EINVOICE_CLASSIFICATION_DEFAULT'),
+            'consolidated' => env('EINVOICE_CLASSIFICATION_CONSOLIDATED'),
+            'items' => env('EINVOICE_CLASSIFICATION_ITEMS'),
+        ],
 
         /*
         | The table of choices. A bare name; the connection adds its prefix.

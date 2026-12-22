@@ -13,6 +13,7 @@ use Illuminate\Http\Client\Factory as HttpFactory;
 use Peoplelogy\XeroBridge\Capture\ApiCallRecorder;
 use Peoplelogy\XeroBridge\Client\RetryPolicy;
 use Peoplelogy\XeroBridge\Commands\InstallCommand;
+use Peoplelogy\XeroBridge\Commands\MyInvoisStatusCommand;
 use Peoplelogy\XeroBridge\Commands\PruneCommand;
 use Peoplelogy\XeroBridge\Commands\RefreshTokensCommand;
 use Peoplelogy\XeroBridge\Commands\RetryTinChecksCommand;
@@ -68,6 +69,7 @@ class XeroBridgeServiceProvider extends PackageServiceProvider
                 RefreshTokensCommand::class,
                 PruneCommand::class,
                 RetryTinChecksCommand::class,
+                MyInvoisStatusCommand::class,
             ]);
     }
 
