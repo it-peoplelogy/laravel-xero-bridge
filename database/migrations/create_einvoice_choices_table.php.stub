@@ -113,7 +113,12 @@ return new class extends Migration
             $table->timestamp('updated_at')->useCurrent();
 
             $table->unique(['sale_type', 'sale_id']);
-            $table->index(['tin_status', 'retry_stopped_at', 'next_attempt_at']);
+
+            // NAMED: the name Laravel would generate is 66 characters, and
+            // MySQL and MariaDB refuse an identifier over 64. 1.9.0 shipped
+            // it unnamed and failed to migrate on both; MigrationIndexNameTest
+            // now holds every index the package creates to the limit.
+            $table->index(['tin_status', 'retry_stopped_at', 'next_attempt_at'], $this->table().'_retry_index');
         });
     }
 
