@@ -10,6 +10,22 @@ them for the *consumer*: "`Invoices::create()` now returns X instead of Y", not 
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-23
+
+### Fixed
+
+- **The `einvoice_choices` migration now runs on MySQL and MariaDB.** In 1.9.0 its retry index was left for
+  Laravel to name, and the generated name is 66 characters; both databases refuse an identifier over 64, so
+  `php artisan migrate` stopped with "1059 Identifier name ... is too long" and the table was not created.
+  The index is now named `einvoice_choices_retry_index`. SQLite and PostgreSQL were not affected, which is
+  why the package's own tests passed; a new test holds every index the package creates to 64 characters.
+
+  **If you published the 1.9.0 migration**, it is a file in your application now, and `composer update`
+  does not change it. On MySQL or MariaDB it cannot have run, so fix your copy: give the `$table->index()`
+  line for `tin_status`, `retry_stopped_at` and `next_attempt_at` a second argument,
+  `$this->table().'_retry_index'`, and migrate again. Or delete the file and publish `myinvois-migrations`
+  again. Where it has already run (SQLite, PostgreSQL), leave it alone: the long name works there.
+
 ## [1.9.0] - 2026-12-22
 
 The buyer's e-invoice answer before payment, a retry for TINs LHDN could not check, rules for keeping a
@@ -1469,7 +1485,8 @@ constraint changes, nothing to migrate.
 - Invoice updates refuse line items without `LineItemID`, which Xero would otherwise delete and
   recreate.
 
-[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.3...v1.8.0
 [1.7.3]: https://github.com/it-peoplelogy/laravel-xero-bridge/compare/v1.7.2...v1.7.3
